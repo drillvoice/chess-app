@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CampaignAttempt } from './attempts';
-import { CAMPAIGN } from './chapters';
+import { CAMPAIGN, chapterNodesInOrder } from './chapters';
 import {
   campaignProgress,
   currentChapterId,
@@ -35,9 +35,12 @@ const oneStar = (id: string) => attempt(id, 6);
 const twoStars = (id: string) => attempt(id, 10, 300_000);
 /** ★★★: the full target inside the three-star time. */
 const threeStars = (id: string) => attempt(id, 10, 200_000);
-/** Pass every set in a chapter (★★ everywhere). */
+/** Pass every set and mini-boss in a chapter (★★ everywhere). */
 const clearAll = (chapterIndex: number) =>
-  CAMPAIGN[chapterIndex].nodes.map((node) => twoStars(node.id));
+  chapterNodesInOrder(CAMPAIGN[chapterIndex])
+    .filter((node) => node.kind !== 'boss')
+    .map((node) => twoStars(node.id));
+const firstMix = beginner.sets[0].mix!;
 const ids = (from: number, to: number) => beginner.nodes.slice(from, to).map((node) => node.id);
 const openIds = (status: Record<string, string>) =>
   beginner.nodes.filter((node) => status[node.id] === 'open').map((node) => node.id);
@@ -68,7 +71,9 @@ describe('campaignProgress', () => {
       stars: 0,
       starsNeeded: 6,
       uncleared: 3,
+      miniBossId: null,
     });
+    expect(first.status[firstMix.id]).toBe('locked');
   });
 
   it('keeps the next set shut while the current one is cleared on one star each', () => {
@@ -80,11 +85,36 @@ describe('campaignProgress', () => {
     expect(first.gate).toMatchObject({ stars: 3, starsNeeded: 6, uncleared: 0 });
   });
 
-  it('opens the next set once the current one averages two stars', () => {
+  it('opens the mini-boss once the set averages two stars, and the next set once it is beaten', () => {
     // ★★★ + ★★ + ★ = 6: a strong node carries a weak one.
     const [a, b, c] = ids(0, SET_SIZE);
-    const [first] = campaignProgress(summarizeAttempts([threeStars(a), twoStars(b), oneStar(c)]));
+    const passed = [threeStars(a), twoStars(b), oneStar(c)];
+    let [first] = campaignProgress(summarizeAttempts(passed));
+    expect(first.status[firstMix.id]).toBe('open');
+    expect(first.gate).toMatchObject({ nodeIds: ids(0, SET_SIZE), miniBossId: firstMix.id });
+    expect(openIds(first.status)).toEqual([]);
+
+    [first] = campaignProgress(summarizeAttempts([...passed, attempt(firstMix.id, 5)]));
+    expect(first.status[firstMix.id]).toBe('open');
+
+    [first] = campaignProgress(summarizeAttempts([...passed, oneStar(firstMix.id)]));
+    expect(first.status[firstMix.id]).toBe('cleared');
     expect(openIds(first.status)).toEqual(ids(SET_SIZE, 2 * SET_SIZE));
+    expect(first.gate?.nodeIds).toEqual(ids(SET_SIZE, 2 * SET_SIZE));
+    expect(first.gate?.miniBossId).toBeNull();
+  });
+
+  it('waives a mini-boss for players who already reached the next set', () => {
+    const [a, b, c] = ids(0, SET_SIZE);
+    const progress = summarizeAttempts([
+      twoStars(a),
+      twoStars(b),
+      twoStars(c),
+      attempt(beginner.nodes[SET_SIZE].id, 3),
+    ]);
+    const [first] = campaignProgress(progress);
+    expect(first.status[firstMix.id]).toBe('open');
+    expect(first.status[beginner.nodes[SET_SIZE].id]).toBe('open');
     expect(first.gate?.nodeIds).toEqual(ids(SET_SIZE, 2 * SET_SIZE));
   });
 
@@ -108,7 +138,9 @@ describe('campaignProgress', () => {
   });
 
   it('opens the boss once every set is passed, and needs two stars to beat it', () => {
-    const allOneStar = beginner.nodes.map((node) => oneStar(node.id));
+    const allOneStar = chapterNodesInOrder(beginner)
+      .filter((node) => node.kind !== 'boss')
+      .map((node) => oneStar(node.id));
     expect(campaignProgress(summarizeAttempts(allOneStar))[0].status[beginner.boss.id]).toBe(
       'locked',
     );

@@ -32,8 +32,7 @@ import { StarRow } from './star-row';
 
 interface Props {
   chapter: CampaignChapter;
-  /** A boss node carries an intro line. */
-  node: CampaignNode & { intro?: string };
+  node: CampaignNode;
   previous: NodeProgress;
   onExit: () => void;
 }
@@ -42,6 +41,7 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
   const { toast } = useToast();
   const level = chapterLevel(chapter);
   const isBoss = node.kind === 'boss';
+  const isMix = node.kind === 'mix';
   const [result, setResult] = useState<CampaignAttempt | null>(null);
   const [saving, setSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -129,6 +129,7 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
           <CardContent className="space-y-4 p-5 pt-5 md:p-5 md:pt-5">
             <div className="flex items-center gap-2">
               {isBoss && <Swords className="h-5 w-5 text-amber-600" />}
+              {isMix && <Swords className="h-5 w-5 text-violet-600" />}
               <h1 className="text-xl font-bold text-gray-900">{node.title}</h1>
             </div>
             {node.intro && <p className="text-sm text-gray-600">{node.intro}</p>}
@@ -152,7 +153,9 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
               <li>
                 {isBoss
                   ? `Beat the boss with ${BOSS_CLEAR_STARS} stars to unlock the next chapter.`
-                  : 'One star clears this node and opens the next one.'}
+                  : isMix
+                    ? 'One star beats the mini-boss and opens the next set.'
+                    : 'One star clears this node and opens the next one.'}
               </li>
               <li className="text-gray-500">
                 Leaving the app pauses the clock, but the puzzle on screen counts as missed.
@@ -266,7 +269,7 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
       <RunBoard
         run={run}
         title={node.title}
-        revealThemesFrom={isBoss ? node.themes : undefined}
+        revealThemesFrom={node.themes.length > 1 ? node.themes : undefined}
         progress={
           <SolvedBar
             clean={tally.clean}

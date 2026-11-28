@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.17.0] - 28 November 2026
+
+- **Campaign mini-bosses**: each set of three themes now ends with a mini-boss that mixes just those themes, e.g. Hanging piece · Mate in 1 · Fork. Once the set is passed the mini-boss opens, and beating it (★) opens the next set. Like the chapter boss, you aren't told which theme each puzzle is until it's over. It's a step between knowing exactly which tactic to look for and the chapter boss's mix of everything, so you practise spotting the idea, not just executing it
+- Sets made of the Opening, Middlegame and Endgame nodes don't get a mini-boss: they're already mixed
+- If you'd already moved past a set before this update, its mini-boss is there to play but doesn't lock anything you'd reached. Mini-boss stars count towards the chapter's total
+
 ## [2.16.1] - 24 November 2026
 
 - **Clearer mistake review board**: on the position where you went wrong, the board now shows just two arrows: the correct move in green and the move you played in red. Elsewhere it shows only Stockfish's best move in green, without the fainter blue arrows for alternative lines (they're still listed under the engine lines)

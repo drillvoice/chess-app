@@ -11,7 +11,12 @@ import TrialRunner from '@/components/campaign/trial-runner';
 import PlacementRunner from '@/components/campaign/placement-runner';
 import { Button } from '@/components/ui/button';
 import { StarRow } from '@/components/campaign/star-row';
-import { chapterLevel, findNode, type CampaignNode } from '@/lib/campaign/chapters';
+import {
+  chapterLevel,
+  chapterNodesInOrder,
+  findNode,
+  type CampaignNode,
+} from '@/lib/campaign/chapters';
 import {
   currentChapterId,
   placementSummary,
@@ -36,6 +41,7 @@ function NodeTile({
 }) {
   const locked = status === 'locked';
   const isBoss = node.kind === 'boss';
+  const isMix = node.kind === 'mix';
   return (
     <button
       type="button"
@@ -43,25 +49,38 @@ function NodeTile({
       disabled={locked}
       className={cn(
         'flex min-h-[76px] flex-col justify-between rounded-lg border p-3 text-left transition-colors',
-        isBoss && 'col-span-full',
+        (isBoss || isMix) && 'col-span-full',
         locked && 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400',
         status === 'open' &&
           (isBoss
             ? 'border-amber-500 bg-amber-50 hover:bg-amber-100'
-            : 'border-blue-500 bg-blue-50 hover:bg-blue-100'),
+            : isMix
+              ? 'border-violet-500 bg-violet-50 hover:bg-violet-100'
+              : 'border-blue-500 bg-blue-50 hover:bg-blue-100'),
         status === 'cleared' && 'border-gray-200 bg-white hover:bg-gray-50',
       )}
     >
       <span className="flex items-start justify-between gap-2">
         <span className="flex items-center gap-1.5 text-sm font-semibold">
-          {isBoss && <Swords className="h-4 w-4 shrink-0" />}
+          {(isBoss || isMix) && <Swords className="h-4 w-4 shrink-0" />}
           {node.title}
         </span>
         {locked && <Lock className="h-3.5 w-3.5 shrink-0" />}
       </span>
+      {isMix && (
+        <span className={cn('mt-0.5 text-xs', locked ? 'text-gray-400' : 'text-gray-600')}>
+          {node.themes.map(getThemeLabel).join(' · ')}
+        </span>
+      )}
       <span className="mt-2 flex items-center justify-between gap-2 text-xs">
         {locked ? (
-          <span>{isBoss ? 'Pass every set to face the boss' : 'Locked'}</span>
+          <span>
+            {isBoss
+              ? 'Pass every set to face the boss'
+              : isMix
+                ? 'Pass the set above to face it'
+                : 'Locked'}
+          </span>
         ) : (
           <>
             <StarRow stars={progress.bestStars} size="sm" />
@@ -101,6 +120,7 @@ function ChapterCard({
     unlocked,
     status,
     clearedCount,
+    totalCount,
     bossBeaten,
     gate,
     skippedByPlacement,
@@ -110,11 +130,11 @@ function ChapterCard({
   const gateTitles = gate
     ? chapter.nodes.filter((n) => gate.nodeIds.includes(n.id)).map((n) => n.title)
     : [];
-  const total = chapter.nodes.length;
   // Locked nodes fold into one row so the ones you can play stay on screen.
   const [showLocked, setShowLocked] = useState(false);
-  const visibleNodes = chapter.nodes.filter((n) => status[n.id] !== 'locked');
-  const lockedNodes = chapter.nodes.filter((n) => status[n.id] === 'locked');
+  const ordered = chapterNodesInOrder(chapter).filter((n) => n.id !== chapter.boss.id);
+  const visibleNodes = ordered.filter((n) => status[n.id] !== 'locked');
+  const lockedNodes = ordered.filter((n) => status[n.id] === 'locked');
   return (
     <Card className={cn(!unlocked && 'opacity-70')}>
       <CardContent className="p-0 md:p-0">
@@ -156,7 +176,7 @@ function ChapterCard({
             {unlocked && (
               <span className="mt-2 flex items-center gap-3 text-xs text-gray-600">
                 <span>
-                  {clearedCount}/{total} cleared{bossBeaten && ' · boss beaten'}
+                  {clearedCount}/{totalCount} cleared{bossBeaten && ' · boss beaten'}
                   {skippedByPlacement && ' · skipped by placement'}
                 </span>
                 <span className="inline-flex items-center gap-1">
@@ -199,7 +219,14 @@ function ChapterCard({
                     'Hide locked nodes'
                   ) : (
                     <>
-                      {gate ? (
+                      {gate?.miniBossId ? (
+                        <>
+                          <span className="font-medium text-gray-700">
+                            Beat the mini-boss to open the next set
+                          </span>{' '}
+                          · {lockedNodes.length} locked
+                        </>
+                      ) : gate ? (
                         <>
                           <span className="font-medium text-gray-700">
                             {gate.stars}/{gate.starsNeeded}
@@ -344,8 +371,9 @@ export default function CampaignPage() {
           Each node is a timed trial: solve {TRIAL_TARGET} Lichess puzzles of one theme in{' '}
           {formatDuration(TRIAL_MS)}, with no more than {MAX_MISSES} misses. One star clears a node.
           Themes come in sets of {SET_SIZE}: clear each one and average {SET_STARS_PER_NODE} stars
-          across the set to open the next. Pass every set to face the chapter's boss, a mix of every
-          theme so far, and beat the boss to move up a rating band.
+          across the set to face its mini-boss, a mix of just those themes, then beat the mini-boss
+          to open the next set. Pass every set to face the chapter's boss, a mix of every theme so
+          far, and beat the boss to move up a rating band.
         </p>
       )}
       {error && (

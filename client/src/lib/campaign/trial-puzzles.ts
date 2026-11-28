@@ -27,9 +27,10 @@ interface FetchOptions {
 
 /**
  * Fetch puzzles for a trial at a fixed band (anonymous, so the rating band is
- * absolute). A regular node pulls one batch of its theme. A boss pulls a few
- * small batches from randomly chosen chapter themes and shuffles them, so you
- * can't tell which motif is coming. Themes Lichess has nothing for are skipped
+ * absolute). A regular node pulls one batch of its theme. A mini-boss pulls an
+ * even share from each of its themes; a boss pulls a few small batches from
+ * randomly chosen chapter themes. Mixed puzzles are shuffled, so you can't tell
+ * which motif is coming. Themes Lichess has nothing for are skipped
  * as long as at least one batch succeeds.
  */
 export async function fetchTrialPuzzles(
@@ -38,12 +39,16 @@ export async function fetchTrialPuzzles(
   count: number,
   { exclude, fetchImpl, random = Math.random }: FetchOptions,
 ): Promise<FocusPuzzle[]> {
+  const mixed = node.themes.length > 1;
   const batches: Array<{ theme: string; nb: number }> =
     node.kind === 'boss'
       ? shuffle(node.themes, random)
           .slice(0, Math.max(1, Math.ceil(count / BOSS_PER_THEME)))
           .map((theme) => ({ theme, nb: BOSS_PER_THEME }))
-      : [{ theme: node.themes[0], nb: count }];
+      : mixed
+        ? // A mini-boss has only a few themes: draw from all of them evenly.
+          node.themes.map((theme) => ({ theme, nb: Math.ceil(count / node.themes.length) }))
+        : [{ theme: node.themes[0], nb: count }];
 
   const results = await Promise.allSettled(
     batches.map(({ theme, nb }) => fetchFocusPuzzles(theme, difficulty, nb, { fetchImpl })),
@@ -55,7 +60,7 @@ export async function fetchTrialPuzzles(
     throw reason instanceof Error ? reason : new Error(String(reason ?? 'No puzzles returned'));
   }
   if (failures.length > 0) {
-    console.warn('[campaign] Some boss theme batches failed; continuing with the rest', {
+    console.warn('[campaign] Some mixed-theme batches failed; continuing with the rest', {
       node: node.id,
       failures: failures.map((f) => String(f.reason)),
     });
@@ -66,5 +71,5 @@ export async function fetchTrialPuzzles(
     if (!exclude.has(puzzle.id)) unique.set(puzzle.id, puzzle);
   }
   const fresh = Array.from(unique.values());
-  return node.kind === 'boss' ? shuffle(fresh, random) : fresh;
+  return mixed ? shuffle(fresh, random) : fresh;
 }
