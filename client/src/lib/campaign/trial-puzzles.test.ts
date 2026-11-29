@@ -49,6 +49,20 @@ describe('fetchTrialPuzzles', () => {
     for (const theme of Array.from(themes)) expect(boss.themes).toContain(theme);
   });
 
+  it('draws evenly from every theme for a mini-boss', async () => {
+    const fetchImpl = fakeFetch((url) => {
+      const theme = url.pathname.split('/').pop();
+      const nb = Number(url.searchParams.get('nb'));
+      return { ids: Array.from({ length: nb }, (_, i) => `${theme}-${i}`) };
+    });
+    const mix = CAMPAIGN[0].sets[0].mix!;
+    const puzzles = await fetchTrialPuzzles(mix, 'easiest', 24, { exclude: new Set(), fetchImpl });
+    expect((fetchImpl as any).mock.calls).toHaveLength(mix.themes.length);
+    for (const theme of mix.themes) {
+      expect(puzzles.filter((p) => p.id.startsWith(`${theme}-`))).toHaveLength(8);
+    }
+  });
+
   it('throws when every batch fails', async () => {
     const fetchImpl = fakeFetch(() => ({ status: 429 }));
     await expect(

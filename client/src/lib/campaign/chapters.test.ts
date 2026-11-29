@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CAMPAIGN, findNode, THEME_GAPS } from './chapters';
+import { CAMPAIGN, chapterNodesInOrder, findNode, SET_SIZE, THEME_GAPS } from './chapters';
 import { FOCUS_THEMES, getLevel } from '../focus/themes';
 
 describe('CAMPAIGN', () => {
-  const allNodes = CAMPAIGN.flatMap((c) => [...c.nodes, c.boss]);
+  const allNodes = CAMPAIGN.flatMap(chapterNodesInOrder);
 
   it('has unique node ids', () => {
     const ids = allNodes.map((n) => n.id);
@@ -58,6 +58,19 @@ describe('CAMPAIGN', () => {
         expect(chapter.skippedThemes.includes(theme)).toBe(i > firstSeen && gap);
       });
     }
+  });
+
+  it('ends each set of motif themes with a mini-boss mixing just those themes', () => {
+    for (const chapter of CAMPAIGN) {
+      expect(chapter.sets.flatMap((s) => s.nodes)).toEqual(chapter.nodes);
+      for (const set of chapter.sets) {
+        expect(set.nodes.length).toBeLessThanOrEqual(SET_SIZE);
+        const motifs = set.nodes.filter((n) => n.kind === 'trial').flatMap((n) => n.themes);
+        expect(set.mix?.themes ?? null).toEqual(motifs.length >= 2 ? motifs : null);
+        if (set.mix) expect(findNode(set.mix.id)?.node).toBe(set.mix); // eslint-disable-line vitest/no-conditional-expect
+      }
+    }
+    expect(CAMPAIGN[0].sets[0].mix?.id).toBe('beginner:mix:hangingPiece+mateIn1+fork');
   });
 
   it('finds nodes by id', () => {

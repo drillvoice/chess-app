@@ -4,23 +4,42 @@ import { getLevel, getThemeLabel } from '../focus/themes';
  * The campaign: five chapters, one per fixed Lichess rating band. Each chapter
  * revisits every theme introduced so far at its new band, introduces a few new
  * ones, finishes with the broad phase themes (Opening / Middlegame / Endgame)
- * as a stepping stone, and ends with a mixed-theme boss.
+ * as a stepping stone, and ends with a mixed-theme boss. Nodes are played in
+ * sets of SET_SIZE; each set of motif themes ends with a mini-boss that mixes
+ * just those themes, a halfway step between "I know it's a fork" and the
+ * chapter boss's "it could be anything".
  *
  * `title`, `intro` and the boss's `name` / `intro` are plain descriptions for
  * now; they are the hooks a story can be written into later without touching
  * node ids (which progress is keyed on, so they must never change).
  */
 
-export type NodeKind = 'trial' | 'phase' | 'boss';
+export type NodeKind = 'trial' | 'phase' | 'mix' | 'boss';
+
+/** Nodes per set: a set must be passed before the next one opens (see progress.ts). */
+export const SET_SIZE = 3;
+/** A set gets a mini-boss only when it has at least this many motif (non-phase) themes. */
+const MIX_MIN_THEMES = 2;
 
 export interface CampaignNode {
-  /** Stable id, `${chapterId}:${theme}` or `${chapterId}:boss`. Progress is keyed on it. */
+  /**
+   * Stable id, `${chapterId}:${theme}`, `${chapterId}:mix:${themes joined by +}` or
+   * `${chapterId}:boss`. Progress is keyed on it.
+   */
   id: string;
   chapterId: string;
   kind: NodeKind;
-  /** Lichess themes the puzzles are drawn from (several for a boss). */
+  /** Lichess themes the puzzles are drawn from (several for a mini-boss or boss). */
   themes: string[];
   title: string;
+  /** Shown before the trial starts (mini-bosses and bosses). */
+  intro?: string;
+}
+
+/** A set of nodes and the mini-boss (if any) that must be beaten after it. */
+export interface CampaignSet {
+  nodes: CampaignNode[];
+  mix: CampaignNode | null;
 }
 
 export interface CampaignChapter {
@@ -30,8 +49,10 @@ export interface CampaignChapter {
   intro: string;
   /** A fixed level key from FOCUS_LEVELS; campaign trials never use relative levels. */
   levelKey: string;
-  /** Regular and phase nodes in unlock order; the boss is separate. */
+  /** Regular and phase nodes in unlock order; mini-bosses and the boss are separate. */
   nodes: CampaignNode[];
+  /** `nodes` split into sets of SET_SIZE, each with its mini-boss. */
+  sets: CampaignSet[];
   /**
    * Earlier themes that are *not* revisited here because Lichess has too few
    * puzzles for them at this band (see THEME_GAPS). They may return in a later
@@ -154,6 +175,36 @@ const SPECS: ChapterSpec[] = [
   },
 ];
 
+function joinLabels(labels: string[]): string {
+  return labels.length <= 1
+    ? labels.join('')
+    : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+}
+
+function buildSets(chapterId: string, nodes: CampaignNode[]): CampaignSet[] {
+  const sets: CampaignSet[] = [];
+  for (let i = 0; i < nodes.length; i += SET_SIZE) {
+    const setNodes = nodes.slice(i, i + SET_SIZE);
+    // Phase themes are already broad mixes, so only motif themes are blended.
+    const themes = setNodes.filter((n) => n.kind === 'trial').flatMap((n) => n.themes);
+    sets.push({
+      nodes: setNodes,
+      mix:
+        themes.length >= MIX_MIN_THEMES
+          ? {
+              id: `${chapterId}:mix:${themes.join('+')}`,
+              chapterId,
+              kind: 'mix',
+              themes,
+              title: 'Mini-boss',
+              intro: `A mix of ${joinLabels(themes.map(getThemeLabel))}. You won’t be told which one each puzzle is.`,
+            }
+          : null,
+    });
+  }
+  return sets;
+}
+
 function buildChapters(): CampaignChapter[] {
   const seen: string[] = [];
   return SPECS.map((spec, i) => {
@@ -170,16 +221,18 @@ function buildChapters(): CampaignChapter[] {
       themes: [theme],
       title: getThemeLabel(theme),
     });
+    const nodes = [
+      ...ordered.map((theme) => node(theme, 'trial')),
+      ...PHASE_THEMES.map((theme) => node(theme, 'phase')),
+    ];
     return {
       id: spec.id,
       number: i + 1,
       title: spec.title,
       intro: spec.intro,
       levelKey: spec.levelKey,
-      nodes: [
-        ...ordered.map((theme) => node(theme, 'trial')),
-        ...PHASE_THEMES.map((theme) => node(theme, 'phase')),
-      ],
+      nodes,
+      sets: buildSets(spec.id, nodes),
       skippedThemes,
       boss: {
         id: `${spec.id}:boss`,
@@ -197,6 +250,11 @@ function buildChapters(): CampaignChapter[] {
 
 export const CAMPAIGN: CampaignChapter[] = buildChapters();
 
+/** Every node in a chapter in play order: each set, then its mini-boss; the boss last. */
+export function chapterNodesInOrder(chapter: CampaignChapter): CampaignNode[] {
+  return [...chapter.sets.flatMap((s) => (s.mix ? [...s.nodes, s.mix] : s.nodes)), chapter.boss];
+}
+
 export function chapterLevel(chapter: CampaignChapter) {
   return getLevel(chapter.levelKey);
 }
@@ -204,7 +262,9 @@ export function chapterLevel(chapter: CampaignChapter) {
 export function findNode(nodeId: string): { chapter: CampaignChapter; node: CampaignNode } | null {
   for (const chapter of CAMPAIGN) {
     if (chapter.boss.id === nodeId) return { chapter, node: chapter.boss };
-    const node = chapter.nodes.find((n) => n.id === nodeId);
+    const node =
+      chapter.nodes.find((n) => n.id === nodeId) ??
+      chapter.sets.find((s) => s.mix?.id === nodeId)?.mix;
     if (node) return { chapter, node };
   }
   return null;
