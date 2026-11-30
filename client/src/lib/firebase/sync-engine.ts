@@ -12,6 +12,7 @@ import {
   ensureFirebase,
   getCurrentUserId,
   getDoc,
+  getDocFromServer,
   getDocs,
   getSessionsCollection,
   onSnapshot,
@@ -33,6 +34,7 @@ import {
   mergeSessionCollections,
   mergeSettingsForSync,
   reconcileRealtimeSnapshot,
+  selectNewerCloudCopies,
 } from './sync/reconciliation';
 import { backfillSessionsToCloud, type BackfillProgress } from './sync/backfill';
 import {
@@ -485,6 +487,73 @@ export async function forceUploadAllLocalSessionsToCloud(
   };
 }
 
+/**
+ * Serializes the read-modify-write cycles that apply cloud data to the local
+ * session store. onSnapshot can fire again before the previous run
+ * (getSessions → reconcile → setSessions) finishes, and a targeted refresh
+ * (`refreshSessionsFromCloud`) can land in between too. Without one queue the
+ * runs interleave and the later setSessions clobbers the earlier write.
+ */
+let sessionStoreChain: Promise<void> = Promise.resolve();
+
+function enqueueSessionStoreTask<T>(task: () => Promise<T>): Promise<T> {
+  const result = sessionStoreChain.then(task);
+  sessionStoreChain = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+/**
+ * Read these sessions straight from the server and adopt any copy newer than
+ * the local one. Returns how many local records it replaced.
+ *
+ * The realtime listener is the normal way edits from another device arrive,
+ * but nothing guarantees it is current at the moment a screen reads the local
+ * store: a phone PWA resumed from the background shows the review queue from
+ * IndexedDB straight away, while the listener's connection is still
+ * re-establishing. A game reviewed on the desktop then
+ * sits in the phone's queue, notes missing, as though it had never been
+ * reviewed. This lets the review queue confirm its handful of games against
+ * the server instead of trusting whatever snapshot last arrived. Rejects when
+ * offline; callers treat it as best effort.
+ */
+export async function refreshSessionsFromCloud(ids: number[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  await ensureFirebase();
+  const uid = resolveUid();
+  if (!uid) return 0;
+  const sessionsCollection = await getSessionsCollection(uid);
+  const snapshots = await Promise.all(
+    ids.map((id) => getDocFromServer(doc(sessionsCollection, id.toString()))),
+  );
+  const remoteSessions = snapshots
+    .filter((snapshot) => snapshot.exists())
+    .map((snapshot) =>
+      deserializeSessionFromCloud({ ...snapshot.data(), id: snapshot.data()?.id ?? snapshot.id }),
+    )
+    .map((session) => normalizeSessionForSync(session))
+    .filter((session): session is TrainingSession => Boolean(session));
+  if (remoteSessions.length === 0) return 0;
+
+  return enqueueSessionStoreTask(async () => {
+    // Compare against the store as it stands now, not as it stood before the
+    // network round trip: a snapshot may have applied something newer since.
+    const localSessions = await offlineStorage.getSessionsForSync();
+    const newer = selectNewerCloudCopies(localSessions, remoteSessions);
+    if (newer.length === 0) return 0;
+    await offlineStorage.mergeSessions(newer);
+    logger.warn(
+      `Review check found ${newer.length} session(s) newer in the cloud than locally; ` +
+        'realtime sync had not delivered them yet',
+      newer.map((session) => session.id),
+    );
+    void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    return newer.length;
+  });
+}
+
 export async function startRealtimeSync(): Promise<() => void> {
   await ensureFirebase();
   const uid = resolveUid();
@@ -510,11 +579,6 @@ export async function startRealtimeSync(): Promise<() => void> {
   const settingsRef = doc(db, 'users', uid, 'settings', 'settings');
   const goalsRef = doc(db, 'users', uid, 'settings', 'dailyGoals');
 
-  // onSnapshot can fire again before the previous async read-modify-write
-  // (getSessions → reconcile → setSessions) finishes. Without serialization the
-  // two runs interleave and the later setSessions clobbers the earlier one.
-  // Chain each snapshot so they apply strictly in order.
-  let sessionSnapshotChain: Promise<void> = Promise.resolve();
   const applySessionsSnapshot = async (snapshot: QuerySnapshot): Promise<void> => {
     {
       const startedAt = Date.now();
@@ -613,13 +677,13 @@ export async function startRealtimeSync(): Promise<() => void> {
       snapshotCount += 1;
       const hasDataChanges = snapshotCount === 1 || snapshot.docChanges().length > 0;
       if (hasDataChanges) {
-        sessionSnapshotChain = sessionSnapshotChain
+        sessionStoreChain = sessionStoreChain
           .then(() => applySessionsSnapshot(snapshot))
           .catch(handleSessionsSnapshotError);
       }
       if (!snapshot.metadata.fromCache && !duplicateMergeScheduled) {
         duplicateMergeScheduled = true;
-        sessionSnapshotChain = sessionSnapshotChain.then(scheduleDuplicateLichessMerge);
+        sessionStoreChain = sessionStoreChain.then(scheduleDuplicateLichessMerge);
       }
     },
     (error) => {

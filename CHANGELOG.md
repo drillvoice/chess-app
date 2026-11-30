@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.17.1] - 30 November 2026
+
+- **Reviewed games stay reviewed on every device**: before showing the games-needing-review list, the app now checks those games with the cloud. If you've already reviewed, archived or deleted one on another device, it drops off the list straight away, and your notes come with it, instead of waiting for background sync to catch up. Previously a phone woken from the background could show a game you'd reviewed on your desktop that morning as still needing review
+- Coming back to the app now re-checks the list if it's more than 30 seconds old (it used to wait 5 minutes). If the connection is slow, the list appears right away and updates once the check finishes. Offline, it shows what's on the device as before
+
 ## [2.17.0] - 28 November 2026
 
 - **Campaign mini-bosses**: each set of three themes now ends with a mini-boss that mixes just those themes, e.g. Hanging piece · Mate in 1 · Fork. Once the set is passed the mini-boss opens, and beating it (★) opens the next set. Like the chapter boss, you aren't told which theme each puzzle is until it's over. It's a step between knowing exactly which tactic to look for and the chapter boss's mix of everything, so you practise spotting the idea, not just executing it

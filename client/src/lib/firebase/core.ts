@@ -8,6 +8,7 @@ export let collection: typeof import('firebase/firestore').collection;
 export let doc: typeof import('firebase/firestore').doc;
 export let setDoc: typeof import('firebase/firestore').setDoc;
 export let getDoc: typeof import('firebase/firestore').getDoc;
+export let getDocFromServer: typeof import('firebase/firestore').getDocFromServer;
 export let getDocs: typeof import('firebase/firestore').getDocs;
 export let deleteDoc: typeof import('firebase/firestore').deleteDoc;
 export let query: typeof import('firebase/firestore').query;
@@ -38,6 +39,7 @@ export async function ensureFirebase() {
       doc,
       setDoc,
       getDoc,
+      getDocFromServer,
       getDocs,
       deleteDoc,
       query,

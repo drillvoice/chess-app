@@ -19,6 +19,7 @@ import {
   fetchSessionsFromCloudForVerification,
   initializeCloudSyncForCurrentUser,
   markSessionDeletedInCloud,
+  refreshSessionsFromCloud,
   upsertSessionToCloud,
   syncDailyGoalsToCloud,
 } from './sync-engine';
@@ -107,12 +108,64 @@ export function selectSessionsNeedingReview(sessions: TrainingSession[]): Traini
   });
 }
 
+/**
+ * How long the review queue waits for the server to confirm its games before
+ * showing the local view. A normal lookup takes a fraction of this; on a slow
+ * or dead connection the queue should not hang on it.
+ */
+export const REVIEW_CLOUD_CHECK_TIMEOUT_MS = 2500;
+
+/**
+ * Games still waiting for review, confirmed against the cloud.
+ *
+ * The local store alone is not enough: a game reviewed on another device stays
+ * pending here until realtime sync delivers that edit, which can lag well
+ * behind the moment this device opens (a phone resumed from the background).
+ * So when signed in, the pending games are read straight from the server and
+ * any newer copy — reviewed, archived, edited or deleted elsewhere — replaces
+ * the local one before the queue is shown. If the server is slow the local
+ * view is shown and the queue refreshes once the check lands; offline, the
+ * local view stands.
+ */
 export async function getSessionsNeedingReview(): Promise<TrainingSession[]> {
+  let pending: TrainingSession[];
   try {
-    return selectSessionsNeedingReview(await getAllSessions());
+    pending = selectSessionsNeedingReview(await getAllSessions());
   } catch (error) {
     logger.error('Error getting sessions needing review:', error);
     return [];
+  }
+  if (pending.length === 0 || !canSyncToCloud()) return pending;
+
+  const ids = pending.map((session) => session.id);
+  const check = refreshSessionsFromCloud(ids);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), REVIEW_CLOUD_CHECK_TIMEOUT_MS);
+  });
+  try {
+    const outcome = await Promise.race([check, timedOut]);
+    if (outcome === 'timeout') {
+      check
+        .then((replaced) => {
+          if (replaced > 0) queryClient.invalidateQueries({ queryKey: ['pending-review'] });
+        })
+        .catch((error) => {
+          logger.warn(
+            `Late review-queue cloud check failed for sessions ${ids.join(', ')}:`,
+            error,
+          );
+        });
+      return pending;
+    }
+    if (outcome === 0) return pending;
+    return selectSessionsNeedingReview(await getAllSessions());
+  } catch (error) {
+    // Offline, or the server refused: the local view is the best there is.
+    logger.warn(`Review-queue cloud check failed for sessions ${ids.join(', ')}:`, error);
+    return pending;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
