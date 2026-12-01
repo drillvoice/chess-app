@@ -63,7 +63,9 @@ export default function Home() {
     },
     refetchOnWindowFocus: true,
     refetchInterval: 5 * 60 * 1000, // Refetch every 5 minutes
-    staleTime: 5 * 60 * 1000, // Consider data stale after 5 minutes
+    // Short, so switching back to the app re-checks the queue against the
+    // cloud: a game reviewed on another device a minute ago should leave it.
+    staleTime: 30 * 1000,
   });
 
   const queryClient = useQueryClient();

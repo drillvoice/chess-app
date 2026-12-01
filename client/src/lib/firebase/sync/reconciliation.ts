@@ -117,6 +117,33 @@ export function reconcileRealtimeSnapshot(
   return { nextLocal: merged, sessionsToUpload, tombstonedIds };
 }
 
+/**
+ * The cloud copies that are strictly newer than what this device holds for the
+ * same id — the records a targeted server read should write into the local
+ * store. Cloud tombstones are included (as tombstones), so a game deleted on
+ * another device leaves the review queue too. Ties go to the local copy, as in
+ * `reconcileRealtimeSnapshot`, so re-reading a record already in sync is a
+ * no-op. Ids the cloud does not have are left alone: the snapshot reconciler
+ * uploads those.
+ */
+export function selectNewerCloudCopies(
+  localSessions: TrainingSession[],
+  cloudSessions: TrainingSession[],
+): TrainingSession[] {
+  const localRecency = new Map<number, number>();
+  for (const raw of localSessions) {
+    const session = normalizeSessionForSync(raw);
+    if (session) localRecency.set(session.id, sessionRecency(session));
+  }
+  return cloudSessions
+    .map((session) => normalizeSessionForSync(session))
+    .filter((session): session is TrainingSession => Boolean(session))
+    .filter((session) => {
+      const local = localRecency.get(session.id);
+      return local != null && sessionRecency(session) > local;
+    });
+}
+
 type LooseRecord = Record<string, unknown>;
 
 function asRecord(value: unknown): LooseRecord {

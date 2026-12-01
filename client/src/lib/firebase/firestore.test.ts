@@ -9,6 +9,7 @@ const getCachedStatistics = vi.fn();
 const setCachedStatistics = vi.fn();
 const statisticsCacheSet = vi.fn();
 const mockUpsertSessionToCloud = vi.fn();
+const mockRefreshSessionsFromCloud = vi.fn();
 const mockGetCurrentUserId = vi.fn<() => string | null>(() => null);
 
 vi.mock('../offline-storage', () => ({
@@ -51,6 +52,7 @@ vi.mock('./sync-engine', () => ({
   upsertSessionToCloud: mockUpsertSessionToCloud,
   createSessionInCloudIfAbsent: mockCreateSessionInCloudIfAbsent,
   markSessionDeletedInCloud: vi.fn(),
+  refreshSessionsFromCloud: mockRefreshSessionsFromCloud,
   syncDailyGoalsToCloud: vi.fn(),
   initializeCloudSyncForCurrentUser: vi.fn(),
   fetchSessionsFromCloudForVerification: vi.fn().mockResolvedValue([]),
@@ -277,5 +279,74 @@ describe('selectSessionsNeedingReview', () => {
     ] as any[];
 
     expect(selectSessionsNeedingReview(sessions).map((s) => s.id)).toEqual([1, 2]);
+  });
+});
+
+describe('getSessionsNeedingReview', () => {
+  const pendingGame = (id: number, needsReview = true) =>
+    ({
+      id,
+      type: 'game',
+      platform: 'lichess',
+      date: new Date(id),
+      needsReview,
+    }) as any;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetCurrentUserId.mockReturnValue('user-1');
+  });
+
+  afterEach(() => {
+    mockGetCurrentUserId.mockReturnValue(null);
+    vi.useRealTimers();
+  });
+
+  it('drops a game the server says was reviewed on another device', async () => {
+    const { getSessionsNeedingReview } = await import('./firestore');
+    getSessions
+      .mockResolvedValueOnce([pendingGame(1), pendingGame(2)])
+      // After the check adopted the desktop's reviewed copy of game 1.
+      .mockResolvedValueOnce([pendingGame(1, false), pendingGame(2)]);
+    mockRefreshSessionsFromCloud.mockResolvedValue(1);
+
+    const result = await getSessionsNeedingReview();
+
+    expect(mockRefreshSessionsFromCloud).toHaveBeenCalledWith([1, 2]);
+    expect(result.map((s) => s.id)).toEqual([2]);
+  });
+
+  it('shows the local queue when the server check fails', async () => {
+    const { getSessionsNeedingReview } = await import('./firestore');
+    getSessions.mockResolvedValue([pendingGame(1)]);
+    mockRefreshSessionsFromCloud.mockRejectedValue(new Error('client is offline'));
+
+    const result = await getSessionsNeedingReview();
+
+    expect(result.map((s) => s.id)).toEqual([1]);
+  });
+
+  it('does not wait on a slow server check', async () => {
+    vi.useFakeTimers();
+    const { getSessionsNeedingReview, REVIEW_CLOUD_CHECK_TIMEOUT_MS } = await import('./firestore');
+    getSessions.mockResolvedValue([pendingGame(1)]);
+    mockRefreshSessionsFromCloud.mockReturnValue(new Promise(() => {}));
+
+    const pending = getSessionsNeedingReview();
+    await vi.advanceTimersByTimeAsync(REVIEW_CLOUD_CHECK_TIMEOUT_MS);
+
+    expect((await pending).map((s) => s.id)).toEqual([1]);
+  });
+
+  it('skips the check when signed out or nothing is pending', async () => {
+    const { getSessionsNeedingReview } = await import('./firestore');
+    getSessions.mockResolvedValue([pendingGame(1, false)]);
+    await getSessionsNeedingReview();
+
+    mockGetCurrentUserId.mockReturnValue(null);
+    getSessions.mockResolvedValue([pendingGame(1)]);
+    await getSessionsNeedingReview();
+
+    expect(mockRefreshSessionsFromCloud).not.toHaveBeenCalled();
   });
 });

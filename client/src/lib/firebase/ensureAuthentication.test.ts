@@ -19,6 +19,7 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: vi.fn(),
   Timestamp: { now: vi.fn(() => new Date()) },
   runTransaction: vi.fn(),
+  getDocFromServer: vi.fn(),
   limit: vi.fn(),
 }));
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TrainingSession } from '@shared/schema';
+import { selectNewerCloudCopies } from './sync/reconciliation';
 import {
   mergeSessionCollections,
   mergeSettingsForSync,
@@ -531,5 +532,51 @@ describe('mergeSettingsForSync', () => {
     expect(studyPreferences.tagConfigs).toEqual({
       reading: { unitLabel: 'chapters', minutesPerUnit: 15 },
     });
+  });
+});
+
+describe('selectNewerCloudCopies', () => {
+  const gameEnd = '2025-01-01T10:00:00.000Z';
+  const game = (id: number, updatedAt: string, overrides: Partial<TrainingSession> = {}) =>
+    makeSession(id, gameEnd, updatedAt, { type: 'game', ...overrides } as Partial<TrainingSession>);
+
+  it('adopts a copy reviewed on another device, notes included', () => {
+    const local = [game(1, gameEnd, { needsReview: true })];
+    const cloud = [
+      game(1, '2025-01-01T12:00:00.000Z', {
+        needsReview: false,
+        gameComments: 'Missed the fork on move 18',
+      } as Partial<TrainingSession>),
+    ];
+
+    const result = selectNewerCloudCopies(local, cloud);
+
+    expect(result).toHaveLength(1);
+    expect(result[0].needsReview).toBe(false);
+    expect(result[0].gameComments).toBe('Missed the fork on move 18');
+  });
+
+  it('keeps the local copy when it is as new or newer', () => {
+    const local = [game(1, '2025-01-01T12:00:00.000Z'), game(2, '2025-01-01T13:00:00.000Z')];
+    const cloud = [game(1, '2025-01-01T12:00:00.000Z'), game(2, '2025-01-01T11:00:00.000Z')];
+
+    expect(selectNewerCloudCopies(local, cloud)).toEqual([]);
+  });
+
+  it('carries a newer cloud tombstone so a deleted game leaves the queue', () => {
+    const local = [game(1, gameEnd, { needsReview: true })];
+    const cloud = [
+      game(1, '2025-01-01T12:00:00.000Z', {
+        deletedAt: '2025-01-01T12:00:00.000Z',
+      } as Partial<TrainingSession>),
+    ];
+
+    const result = selectNewerCloudCopies(local, cloud);
+
+    expect((result[0] as Record<string, unknown>).deletedAt).toBeTruthy();
+  });
+
+  it('ignores cloud records this device does not hold', () => {
+    expect(selectNewerCloudCopies([], [game(1, '2025-01-01T12:00:00.000Z')])).toEqual([]);
   });
 });
