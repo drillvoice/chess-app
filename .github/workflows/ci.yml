@@ -17,7 +17,7 @@ jobs:
     # Chromium, so E2E failed at setup on every run. Unpin after upgrading Playwright.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
