@@ -49,37 +49,40 @@ function NodeTile({
       disabled={locked}
       className={cn(
         'flex min-h-[76px] flex-col justify-between rounded-lg border p-3 text-left transition-colors',
-        (isBoss || isMix) && 'col-span-full',
-        locked && 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400',
+        isBoss && 'col-span-full',
+        locked &&
+          (isMix
+            ? 'cursor-not-allowed border-dashed border-violet-200 bg-violet-50/40 text-gray-400'
+            : 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400'),
         status === 'open' &&
           (isBoss
             ? 'border-amber-500 bg-amber-50 hover:bg-amber-100'
             : isMix
               ? 'border-violet-500 bg-violet-50 hover:bg-violet-100'
               : 'border-blue-500 bg-blue-50 hover:bg-blue-100'),
-        status === 'cleared' && 'border-gray-200 bg-white hover:bg-gray-50',
+        status === 'cleared' &&
+          (isMix
+            ? 'border-violet-300 bg-violet-50/60 hover:bg-violet-100'
+            : 'border-gray-200 bg-white hover:bg-gray-50'),
       )}
+      title={isMix ? node.themes.map(getThemeLabel).join(' · ') : undefined}
     >
       <span className="flex items-start justify-between gap-2">
         <span className="flex items-center gap-1.5 text-sm font-semibold">
-          {(isBoss || isMix) && <Swords className="h-4 w-4 shrink-0" />}
+          {isBoss && <Swords className="h-4 w-4 shrink-0" />}
+          {isMix && (
+            <Swords
+              className={cn('h-4 w-4 shrink-0', locked ? 'text-violet-300' : 'text-violet-600')}
+            />
+          )}
           {node.title}
         </span>
         {locked && <Lock className="h-3.5 w-3.5 shrink-0" />}
       </span>
-      {isMix && (
-        <span className={cn('mt-0.5 text-xs', locked ? 'text-gray-400' : 'text-gray-600')}>
-          {node.themes.map(getThemeLabel).join(' · ')}
-        </span>
-      )}
       <span className="mt-2 flex items-center justify-between gap-2 text-xs">
         {locked ? (
           <span>
-            {isBoss
-              ? 'Pass every set to face the boss'
-              : isMix
-                ? 'Pass the set above to face it'
-                : 'Locked'}
+            {isBoss ? 'Pass every set to face the boss' : isMix ? 'Pass the set first' : 'Locked'}
           </span>
         ) : (
           <>
@@ -133,8 +136,13 @@ function ChapterCard({
   // Locked nodes fold into one row so the ones you can play stay on screen.
   const [showLocked, setShowLocked] = useState(false);
   const ordered = chapterNodesInOrder(chapter).filter((n) => n.id !== chapter.boss.id);
-  const visibleNodes = ordered.filter((n) => status[n.id] !== 'locked');
-  const lockedNodes = ordered.filter((n) => status[n.id] === 'locked');
+  // A set's mini-boss stays in its slot while locked once the set itself is open, so the
+  // set reads as one block and you can see what you're working towards.
+  const isVisible = (n: CampaignNode, i: number) =>
+    status[n.id] !== 'locked' ||
+    (n.kind === 'mix' && i > 0 && status[ordered[i - 1].id] !== 'locked');
+  const visibleNodes = ordered.filter(isVisible);
+  const lockedNodes = ordered.filter((n, i) => !isVisible(n, i));
   return (
     <Card className={cn(!unlocked && 'opacity-70')}>
       <CardContent className="p-0 md:p-0">
