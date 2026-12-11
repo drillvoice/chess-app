@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.18.0] - 11 December 2026
+
+- **See which themes you spot and which you miss**: mini-bosses and bosses now keep track of which theme each puzzle was and whether you solved it. After a run, a **By theme** panel shows how you did on each theme in that run, next to your overall share solved across every mini-boss and boss you've played
+- Before you start a mini-boss, it shows your record on its three themes, so you know which one to watch for
+- A new **Strengths & weaknesses** section on the campaign page brings it all together: every theme you've met in a mix, weakest first, with your weakest and strongest marked once you've played at least 5 puzzles of a theme. Under each one is how you do in that theme's own trials, where you know what to look for. A big gap means you know the tactic but don't spot it in a game
+- This starts with your next mini-boss or boss: runs from before this update didn't record each puzzle's theme. It syncs across your devices with the rest of your campaign progress
+
 ## [2.17.2] - 11 December 2026
 
 - **Tidier campaign sets**: each mini-boss now sits in the empty slot beside its set's third theme, the same size as the theme tiles, so a set of three themes and its mini-boss read as one 2×2 block on a phone instead of leaving a gap. Mini-bosses keep a violet tint and a violet swords icon even once cleared, so they still stand out from the theme tiles. On a computer, hover over a mini-boss to see which themes it mixes

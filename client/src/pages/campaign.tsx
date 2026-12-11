@@ -11,6 +11,8 @@ import TrialRunner from '@/components/campaign/trial-runner';
 import PlacementRunner from '@/components/campaign/placement-runner';
 import { Button } from '@/components/ui/button';
 import { StarRow } from '@/components/campaign/star-row';
+import { ThemeRecordList } from '@/components/campaign/theme-record-list';
+import { MIN_MIXED_SAMPLE } from '@/lib/campaign/theme-record';
 import {
   chapterLevel,
   chapterNodesInOrder,
@@ -294,11 +296,12 @@ function ChapterCard({
 }
 
 export default function CampaignPage() {
-  const { chapters, progress, isLoading, error } = useCampaign();
+  const { chapters, progress, records, isLoading, error } = useCampaign();
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showRecord, setShowRecord] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   // Open the furthest unlocked chapter once progress has loaded (and when a new one unlocks).
@@ -360,6 +363,7 @@ export default function CampaignPage() {
         chapter={active.chapter}
         node={active.node}
         previous={nodeProgress(progress, active.node.id)}
+        records={records}
         onExit={() => setActiveNodeId(null)}
       />
     );
@@ -437,6 +441,41 @@ export default function CampaignPage() {
       ) : (
         <div className="space-y-4">
           {currentEntry && chapterCard(currentEntry, currentIndex)}
+
+          {records.length > 0 && (
+            <section className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowRecord((v) => !v)}
+                aria-expanded={showRecord}
+                className="flex w-full items-center gap-2 text-left text-sm font-semibold text-gray-700"
+              >
+                <ChevronDown
+                  className={cn('h-4 w-4 transition-transform', !showRecord && '-rotate-90')}
+                />
+                Strengths &amp; weaknesses
+                {!showRecord && records[0].mixed.attempted >= MIN_MIXED_SAMPLE && (
+                  <span className="min-w-0 truncate font-normal text-gray-500">
+                    · weakest in mixes: {getThemeLabel(records[0].theme)}
+                  </span>
+                )}
+              </button>
+              {showRecord && (
+                <Card>
+                  <CardContent className="space-y-3 p-4 pt-4 md:p-4 md:pt-4">
+                    <p className="text-xs text-gray-500">
+                      How often you solve each theme cleanly when it comes up in a mini-boss or
+                      boss, where you aren’t told what to look for, across every attempt. Below
+                      each, how you do in its own trials, when you are. A big gap means you know the
+                      tactic but don’t spot it. Themes with fewer than {MIN_MIXED_SAMPLE} puzzles
+                      are faded.
+                    </p>
+                    <ThemeRecordList records={records} />
+                  </CardContent>
+                </Card>
+              )}
+            </section>
+          )}
 
           {later.length > 0 && (
             <section aria-labelledby="campaign-later" className="space-y-2">

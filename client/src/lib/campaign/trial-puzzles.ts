@@ -18,6 +18,11 @@ function shuffle<T>(items: T[], random: () => number): T[] {
   return copy;
 }
 
+/** A trial puzzle and the node theme it was fetched for (Lichess tags often list several). */
+export interface TrialPuzzle extends FocusPuzzle {
+  drawnFor: string;
+}
+
 interface FetchOptions {
   /** Ids to leave out: puzzles already in this trial and ones played on Lichess. */
   exclude: Set<string>;
@@ -38,7 +43,7 @@ export async function fetchTrialPuzzles(
   difficulty: FocusDifficulty,
   count: number,
   { exclude, fetchImpl, random = Math.random }: FetchOptions,
-): Promise<FocusPuzzle[]> {
+): Promise<TrialPuzzle[]> {
   const mixed = node.themes.length > 1;
   const batches: Array<{ theme: string; nb: number }> =
     node.kind === 'boss'
@@ -51,7 +56,11 @@ export async function fetchTrialPuzzles(
         : [{ theme: node.themes[0], nb: count }];
 
   const results = await Promise.allSettled(
-    batches.map(({ theme, nb }) => fetchFocusPuzzles(theme, difficulty, nb, { fetchImpl })),
+    batches.map(({ theme, nb }) =>
+      fetchFocusPuzzles(theme, difficulty, nb, { fetchImpl }).then((puzzles) =>
+        puzzles.map((p): TrialPuzzle => ({ ...p, drawnFor: theme })),
+      ),
+    ),
   );
   const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
   const fetched = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
@@ -66,7 +75,8 @@ export async function fetchTrialPuzzles(
     });
   }
 
-  const unique = new Map<string, FocusPuzzle>();
+  // A puzzle drawn for two themes keeps the first; either is a fair label for it.
+  const unique = new Map<string, TrialPuzzle>();
   for (const puzzle of fetched) {
     if (!exclude.has(puzzle.id)) unique.set(puzzle.id, puzzle);
   }

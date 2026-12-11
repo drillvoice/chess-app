@@ -1,5 +1,6 @@
 import { findNode } from './chapters';
 import { isPlacementNodeId } from './placement';
+import { normalizeTallies, type ThemeTallies } from './theme-record';
 import { TRIAL_MS, TRIAL_TARGET } from './trial-rules';
 
 /**
@@ -17,6 +18,12 @@ export interface CampaignAttempt {
   attempted: number;
   clean: number;
   completedMs: number | null;
+  /**
+   * Mixed trials only (mini-bosses and bosses): puzzles played and solved per
+   * theme drawn. Absent on single-theme trials and on attempts saved before
+   * 2.18.0. Left out rather than undefined, which Firestore rejects.
+   */
+  byTheme?: ThemeTallies;
 }
 
 const MAX_PUZZLES = 1000;
@@ -35,7 +42,8 @@ export function normalizeAttempt(raw: unknown): CampaignAttempt | null {
   const r = raw as Partial<Record<keyof CampaignAttempt, unknown>> | null;
   if (!r || typeof r.id !== 'string' || !r.id) return null;
   if (typeof r.nodeId !== 'string') return null;
-  if (!findNode(r.nodeId) && !isPlacementNodeId(r.nodeId)) return null;
+  const found = findNode(r.nodeId);
+  if (!found && !isPlacementNodeId(r.nodeId)) return null;
   if (typeof r.startedAt !== 'string' || !Number.isFinite(Date.parse(r.startedAt))) return null;
   const durationMs = finiteInRange(r.durationMs, 0, TRIAL_MS * 2);
   const attempted = finiteInRange(r.attempted, 0, MAX_PUZZLES);
@@ -45,15 +53,21 @@ export function normalizeAttempt(raw: unknown): CampaignAttempt | null {
     r.completedMs === null || r.completedMs === undefined
       ? null
       : finiteInRange(r.completedMs, 1, TRIAL_MS);
+  const roundedAttempted = Math.round(attempted);
+  const byTheme =
+    found && found.node.themes.length > 1
+      ? normalizeTallies(r.byTheme, found.node.themes, roundedAttempted)
+      : null;
   return {
     id: r.id,
     nodeId: r.nodeId,
     startedAt: new Date(Date.parse(r.startedAt)).toISOString(),
     durationMs: Math.round(durationMs),
-    attempted: Math.round(attempted),
-    clean: Math.min(Math.round(clean), Math.round(attempted)),
+    attempted: roundedAttempted,
+    clean: Math.min(Math.round(clean), roundedAttempted),
     // A completion time only counts with the full target solved.
     completedMs: completedMs !== null && clean >= TRIAL_TARGET ? Math.round(completedMs) : null,
+    ...(byTheme ? { byTheme } : {}),
   };
 }
 

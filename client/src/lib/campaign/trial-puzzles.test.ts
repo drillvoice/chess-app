@@ -61,6 +61,8 @@ describe('fetchTrialPuzzles', () => {
     for (const theme of mix.themes) {
       expect(puzzles.filter((p) => p.id.startsWith(`${theme}-`))).toHaveLength(8);
     }
+    // Each puzzle remembers the theme it was drawn for, for the per-theme breakdown.
+    for (const p of puzzles) expect(p.id.startsWith(`${p.drawnFor}-`)).toBe(true);
   });
 
   it('throws when every batch fails', async () => {
