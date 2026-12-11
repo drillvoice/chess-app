@@ -18,6 +18,7 @@ import {
 } from '@/lib/focus/puzzle-session';
 import type { CampaignNode } from '@/lib/campaign/chapters';
 import { fetchTrialPuzzles, REFILL_BELOW } from '@/lib/campaign/trial-puzzles';
+import { addToTallies, type ThemeTallies } from '@/lib/campaign/theme-record';
 import type { MissedPuzzle, MissReason } from '@/lib/campaign/missed-puzzle';
 
 const REPLY_DELAY_MS = 200;
@@ -40,6 +41,8 @@ export interface RunResult extends RunTally {
   startedAt: string;
   durationMs: number;
   completedMs: number | null;
+  /** Puzzles per theme drawn. Only kept for mixed trials; see normalizeAttempt. */
+  byTheme: ThemeTallies;
 }
 
 interface Options {
@@ -83,6 +86,9 @@ export function useTimedPuzzleRun({
   /** Puzzles missed this run, in order, for the post-run review. */
   const [misses, setMisses] = useState<MissedPuzzle[]>([]);
   const missesRef = useRef<MissedPuzzle[]>([]);
+  /** Theme each queued puzzle was drawn for, and this run's per-theme tallies. */
+  const drawnFor = useRef<Map<string, string>>(new Map());
+  const byThemeRef = useRef<ThemeTallies>({});
   const [selected, setSelected] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
     null,
@@ -132,7 +138,10 @@ export function useTimedPuzzleRun({
   const fetchMore = useCallback(
     () =>
       fetchTrialPuzzles(node, difficulty, batchSize, { exclude: exclude.current }).then((fresh) => {
-        fresh.forEach((p) => exclude.current.add(p.id));
+        fresh.forEach((p) => {
+          exclude.current.add(p.id);
+          drawnFor.current.set(p.id, p.drawnFor);
+        });
         return fresh;
       }),
     [node, difficulty, batchSize],
@@ -144,6 +153,7 @@ export function useTimedPuzzleRun({
     setLoadError(null);
     setStateBoth(null);
     exclude.current = new Set(username ? loadPlayedCache(username).ids : []);
+    drawnFor.current = new Map();
     try {
       const puzzles = await fetchMore();
       if (puzzles.length === 0) {
@@ -195,6 +205,7 @@ export function useTimedPuzzleRun({
         durationMs,
         ...tallyRef.current,
         completedMs: completed ? durationMs : null,
+        byTheme: byThemeRef.current,
       },
       missesRef.current,
     );
@@ -243,6 +254,10 @@ export function useTimedPuzzleRun({
       };
       tallyRef.current = next;
       setTally(next);
+      const puzzleId = stateRef.current?.puzzle.id;
+      const theme = puzzleId ? drawnFor.current.get(puzzleId) : undefined;
+      if (theme) byThemeRef.current = addToTallies(byThemeRef.current, theme, clean);
+      else console.warn('[campaign] Finished a puzzle with no drawn theme', { puzzleId });
       const end = optionsRef.current.endRule(next);
       if (end) {
         // Stop the clock now, but let the final position show for a moment first.
@@ -265,6 +280,7 @@ export function useTimedPuzzleRun({
     runningSince.current = Date.now();
     tallyRef.current = { attempted: 0, clean: 0 };
     setTally(tallyRef.current);
+    byThemeRef.current = {};
     missesRef.current = [];
     setMisses([]);
     setPhaseBoth('running');

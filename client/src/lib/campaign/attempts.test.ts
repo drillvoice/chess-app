@@ -44,3 +44,21 @@ describe('reconcileAttempts', () => {
     expect(result.missingRemotely.map((x) => x.id)).toEqual(['a']);
   });
 });
+
+describe('normalizeAttempt byTheme', () => {
+  const mix: CampaignAttempt = {
+    ...valid,
+    nodeId: 'beginner:mix:hangingPiece+mateIn1+fork',
+    byTheme: { fork: { attempted: 6, clean: 5 }, mateIn1: { attempted: 6, clean: 5 } },
+  };
+
+  it('keeps per-theme tallies on a mixed trial', () => {
+    expect(normalizeAttempt(mix)).toEqual(mix);
+  });
+
+  it('leaves the field out (not undefined) when absent, invalid or on a single-theme trial', () => {
+    expect('byTheme' in normalizeAttempt(valid)!).toBe(false);
+    expect('byTheme' in normalizeAttempt({ ...mix, byTheme: 'junk' })!).toBe(false);
+    expect('byTheme' in normalizeAttempt({ ...valid, byTheme: mix.byTheme })!).toBe(false);
+  });
+});

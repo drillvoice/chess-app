@@ -29,19 +29,49 @@ import { logCampaignSession } from '@/lib/campaign/log-session';
 import MistakeReview from './mistake-review';
 import RunBoard, { SolvedBar } from './run-board';
 import { StarRow } from './star-row';
+import { ThemeRecordList } from './theme-record-list';
+import type { ThemeRecord } from '@/lib/campaign/theme-record';
 
 interface Props {
   chapter: CampaignChapter;
   node: CampaignNode;
   previous: NodeProgress;
+  /** All-time per-theme record from mixed trials (see themeRecords). */
+  records: ThemeRecord[];
   onExit: () => void;
 }
 
-export default function TrialRunner({ chapter, node, previous, onExit }: Props) {
+/**
+ * Rows for a just-finished mixed run: each theme it drew, with the all-time
+ * record. Until the saved attempt is re-read the record may not include this
+ * run; a theme met for the first time falls back to this run alone.
+ */
+function runRecords(byTheme: CampaignAttempt['byTheme'], records: ThemeRecord[]): ThemeRecord[] {
+  if (!byTheme) return [];
+  const rows = Object.entries(byTheme).map(
+    ([theme, tally]): ThemeRecord =>
+      records.find((r) => r.theme === theme) ?? {
+        theme,
+        mixed: tally,
+        mixedRuns: 1,
+        told: { attempted: 0, clean: 0 },
+      },
+  );
+  // Keep the all-time order (weakest first).
+  const order = (theme: string) => {
+    const i = records.findIndex((r) => r.theme === theme);
+    return i === -1 ? records.length : i;
+  };
+  return rows.sort((a, b) => order(a.theme) - order(b.theme));
+}
+
+export default function TrialRunner({ chapter, node, previous, records, onExit }: Props) {
   const { toast } = useToast();
   const level = chapterLevel(chapter);
   const isBoss = node.kind === 'boss';
   const isMix = node.kind === 'mix';
+  const mixedThemes = node.themes.length > 1;
+  const nodeRecords = records.filter((r) => node.themes.includes(r.theme));
   const [result, setResult] = useState<CampaignAttempt | null>(null);
   const [saving, setSaving] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -168,6 +198,14 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
                 {previous.attempts === 1 ? '' : 's'}
               </p>
             )}
+            {isMix && nodeRecords.length > 0 && (
+              <section className="space-y-2 rounded-lg border border-violet-100 bg-violet-50/40 p-3">
+                <h2 className="text-sm font-semibold text-gray-900">
+                  Your record on these themes in mixes
+                </h2>
+                <ThemeRecordList records={nodeRecords} />
+              </section>
+            )}
             {phase === 'error' ? (
               <div className="space-y-2">
                 <p role="alert" className="text-sm text-red-600">
@@ -237,6 +275,18 @@ export default function TrialRunner({ chapter, node, previous, onExit }: Props) 
                 You need {TRIAL_TARGET} solved within {formatDuration(TRIAL_MS)}, with at most{' '}
                 {MAX_MISSES} misses, to beat the boss.
               </p>
+            )}
+            {mixedThemes && result.byTheme && Object.keys(result.byTheme).length > 0 && (
+              <section className="space-y-2 rounded-lg border border-violet-100 bg-violet-50/40 p-3 text-left">
+                <h2 className="text-sm font-semibold text-gray-900">By theme</h2>
+                <p className="text-xs text-gray-500">
+                  Your share solved cleanly across every mini-boss and boss, this run included.
+                </p>
+                <ThemeRecordList
+                  records={runRecords(result.byTheme, records)}
+                  thisRun={result.byTheme}
+                />
+              </section>
             )}
             {saving && (
               <p className="text-xs text-gray-500">
