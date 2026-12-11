@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-## [2.17.2] - 7 December 2026
+## [2.17.2] - 11 December 2026
 
 - **Tidier campaign sets**: each mini-boss now sits in the empty slot beside its set's third theme, the same size as the theme tiles, so a set of three themes and its mini-boss read as one 2×2 block on a phone instead of leaving a gap. Mini-bosses keep a violet tint and a violet swords icon even once cleared, so they still stand out from the theme tiles. On a computer, hover over a mini-boss to see which themes it mixes
 - A set's mini-boss now shows (locked) as soon as the set opens, instead of being folded away with the other locked nodes, so you can see what you're working towards
