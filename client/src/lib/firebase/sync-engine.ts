@@ -701,11 +701,9 @@ export async function startRealtimeSync(): Promise<() => void> {
       );
 
       const cloudStudyPreferences = cloudSettings?.studyPreferences as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       const mergedStudyPreferences = mergedSettings?.studyPreferences as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       const cloudTags = cloudStudyPreferences?.customTags;
       const mergedTags = mergedStudyPreferences?.customTags;
       const cloudMistakeTags = cloudStudyPreferences?.customMistakeTags;

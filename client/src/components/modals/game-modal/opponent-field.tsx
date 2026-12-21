@@ -1,5 +1,5 @@
 import type { UseFormRegisterReturn, UseFormSetValue } from 'react-hook-form';
-import type { GameSession } from '@shared/schema';
+import type { GameSessionFormInput } from '@shared/schema';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
@@ -8,7 +8,7 @@ import type { OpponentAutocomplete } from './use-opponent-autocomplete';
 interface OpponentFieldProps {
   autocomplete: OpponentAutocomplete;
   field: UseFormRegisterReturn<'opponentUsername'>;
-  setValue: UseFormSetValue<GameSession>;
+  setValue: UseFormSetValue<GameSessionFormInput>;
   error?: string;
 }
 

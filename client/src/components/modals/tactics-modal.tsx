@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import {
   tacticsSessionValidationSchema,
   type TacticsSession,
+  type TacticsSessionFormInput,
   type TrainingSession,
 } from '@shared/schema';
 
@@ -39,7 +40,7 @@ export default function TacticsModal({
     formState: { errors },
     reset,
     setValue,
-  } = useForm<TacticsSession>({
+  } = useForm<TacticsSessionFormInput, unknown, TacticsSession>({
     resolver: zodResolver(tacticsSessionValidationSchema),
     defaultValues:
       isEditMode && editingSession

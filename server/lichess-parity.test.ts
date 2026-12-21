@@ -18,8 +18,7 @@ import { registerRoutes } from './routes';
 import vercelHandler from '../api/index';
 
 type MockUpstream =
-  | { kind: 'response'; ok: boolean; status: number; body: string }
-  | { kind: 'network-error' };
+  { kind: 'response'; ok: boolean; status: number; body: string } | { kind: 'network-error' };
 
 interface Scenario {
   name: string;

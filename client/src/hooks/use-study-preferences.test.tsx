@@ -96,9 +96,8 @@ describe('preloadStudyPreferences', () => {
     };
     mockRepair.mockResolvedValue(recovered);
 
-    const { preloadStudyPreferences, useStudyPreferences: useFresh } = await import(
-      './use-study-preferences'
-    );
+    const { preloadStudyPreferences, useStudyPreferences: useFresh } =
+      await import('./use-study-preferences');
     await preloadStudyPreferences();
 
     expect(mockRepair).toHaveBeenCalledWith(basePreferences, SEEDED_STUDY_TAGS);
@@ -120,9 +119,8 @@ describe('preloadStudyPreferences', () => {
   it('keeps the app usable when recovery fails', async () => {
     mockRepair.mockRejectedValue(new Error('IndexedDB unavailable'));
 
-    const { preloadStudyPreferences, useStudyPreferences: useFresh } = await import(
-      './use-study-preferences'
-    );
+    const { preloadStudyPreferences, useStudyPreferences: useFresh } =
+      await import('./use-study-preferences');
     await preloadStudyPreferences();
 
     const hook = renderHook(() => useFresh());

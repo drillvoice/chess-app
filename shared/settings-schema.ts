@@ -51,7 +51,7 @@ export const studyTagConfigSchema = z.object({
 });
 
 const studyTagConfigsSchema = z
-  .record(studyTagConfigSchema)
+  .record(z.string(), studyTagConfigSchema)
   .default({})
   .refine(
     (configs) =>

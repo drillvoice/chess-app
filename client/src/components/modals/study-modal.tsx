@@ -15,6 +15,7 @@ import {
   normalizeStudyTagKey,
   studySessionSchema,
   type StudySession,
+  type StudySessionFormInput,
   type TrainingSession,
 } from '@shared/schema';
 
@@ -44,7 +45,7 @@ export default function StudyModal({
     handleSubmit,
     formState: { errors },
     reset,
-  } = useForm<StudySession>({
+  } = useForm<StudySessionFormInput, unknown, StudySession>({
     resolver: zodResolver(studySessionSchema),
     defaultValues:
       isEditMode && editingSession

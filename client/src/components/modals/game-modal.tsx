@@ -10,7 +10,12 @@ import { useToast } from '@/hooks/use-toast';
 import { TagManager } from '@/components/ui/tag-manager';
 import { toTagList } from '@/lib/storage/study-tags';
 // Dynamic import for firebase to maintain code splitting
-import { gameSessionSchema, type GameSession, type TrainingSession } from '@shared/schema';
+import {
+  gameSessionSchema,
+  type GameSession,
+  type GameSessionFormInput,
+  type TrainingSession,
+} from '@shared/schema';
 import { buildCreateOptimisticSession, buildEditOptimisticSession } from './game-modal/helpers';
 import { useDateField } from './game-modal/use-date-field';
 import { useOpponentAutocomplete } from './game-modal/use-opponent-autocomplete';
@@ -58,7 +63,7 @@ export default function GameModal({
     reset,
     setValue,
     trigger,
-  } = useForm<GameSession>({
+  } = useForm<GameSessionFormInput, unknown, GameSession>({
     resolver: zodResolver(gameSessionSchema),
     defaultValues: {
       type: 'game',
