@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.18.1] - 21 December 2026
+
+- **Security updates**: Firebase moves to 13.5.1 to pick up a Firestore security fix, and Drizzle, Zod, the Express server stack and the build tools (Vite 8, Vitest 4) are all upgraded to releases without known vulnerabilities. Nothing changes in how the app looks or works, and your saved data is read exactly as before
+
 ## [2.18.0] - 11 December 2026
 
 - **See which themes you spot and which you miss**: mini-bosses and bosses now keep track of which theme each puzzle was and whether you solved it. After a run, a **By theme** panel shows how you did on each theme in that run, next to your overall share solved across every mini-boss and boss you've played
