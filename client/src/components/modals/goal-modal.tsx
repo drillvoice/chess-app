@@ -8,7 +8,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 // Dynamic import for firebase to maintain code splitting
-import { goalSessionSchema, type GoalSession, type TrainingSession } from '@shared/schema';
+import {
+  goalSessionSchema,
+  type GoalSession,
+  type GoalSessionFormInput,
+  type TrainingSession,
+} from '@shared/schema';
 
 interface GoalModalProps {
   open: boolean;
@@ -31,7 +36,7 @@ export default function GoalModal({
     handleSubmit,
     formState: { errors },
     reset,
-  } = useForm<GoalSession>({
+  } = useForm<GoalSessionFormInput, unknown, GoalSession>({
     resolver: zodResolver(goalSessionSchema),
     defaultValues:
       isEditMode && editingSession

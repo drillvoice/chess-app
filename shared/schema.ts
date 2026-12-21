@@ -127,7 +127,7 @@ export const tacticsSessionValidationSchema = tacticsSessionSchema.superRefine((
   if (typeof attempted === 'number' && typeof correct === 'number') {
     if (!(correct <= attempted)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Puzzles correct must be less than or equal to puzzles attempted',
         path: ['puzzlesCorrect'],
       });
@@ -139,7 +139,7 @@ export const gameSessionSchema = insertTrainingSessionSchema
   .extend({
     type: z.literal('game'),
     gameResult: z.enum(['win', 'loss', 'draw'], {
-      required_error: 'Game result is required',
+      error: (issue) => (issue.input === undefined ? 'Game result is required' : undefined),
     }),
     gameComments: z.string().optional(),
     // Recorded on every game (not just losses) so mistake frequency can later be
@@ -150,7 +150,7 @@ export const gameSessionSchema = insertTrainingSessionSchema
       .optional()
       .default([]),
     playerColor: z.enum(['white', 'black'], {
-      required_error: 'Player colour is required',
+      error: (issue) => (issue.input === undefined ? 'Player colour is required' : undefined),
     }),
     platform: z.enum(['lichess', 'chess.com', 'otb']).optional(),
     timeControl: z.enum(['bullet', 'blitz', 'rapid', 'classical']).optional(),
@@ -188,7 +188,7 @@ export const studySessionSchema = insertTrainingSessionSchema
   .superRefine((data, ctx) => {
     if (data.quantity !== undefined && !data.primaryStudyTag) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Primary study tag is required when quantity is set',
         path: ['primaryStudyTag'],
       });
@@ -196,7 +196,7 @@ export const studySessionSchema = insertTrainingSessionSchema
 
     if (data.primaryStudyTag && !data.studyTags?.includes(data.primaryStudyTag)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'Primary study tag must be selected in study tags',
         path: ['primaryStudyTag'],
       });
@@ -227,4 +227,10 @@ export type TacticsSession = z.infer<typeof tacticsSessionSchema>;
 export type GameSession = z.infer<typeof gameSessionSchema>;
 export type StudySession = z.infer<typeof studySessionSchema>;
 export type GoalSession = z.infer<typeof goalSessionSchema>;
+// Form-side (pre-parse) shapes: fields with `.default()` or `z.preprocess` are looser on
+// input than on output, and react-hook-form's resolver types the two separately.
+export type TacticsSessionFormInput = z.input<typeof tacticsSessionValidationSchema>;
+export type GameSessionFormInput = z.input<typeof gameSessionSchema>;
+export type StudySessionFormInput = z.input<typeof studySessionSchema>;
+export type GoalSessionFormInput = z.input<typeof goalSessionSchema>;
 export type TrainingSession = typeof trainingSessionsTable.$inferSelect;
