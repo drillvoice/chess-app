@@ -14,6 +14,9 @@ export async function setupVite(app: Express, server: Server) {
     middlewareMode: true,
     hmr: { server },
     allowedHosts: true as const,
+    // Vite 8 relays the browser's console.error through the logger below, whose error()
+    // exits the process — one client-side error would take the dev server down.
+    forwardConsole: false,
   };
 
   const vite = await createViteServer({
