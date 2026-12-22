@@ -95,12 +95,14 @@ export function mergeRepertoire(
 
   mergeChildren(incoming.rootNodeId, target.rootNodeId);
 
+  const now = new Date().toISOString();
   return {
     repertoire: {
       ...target,
       nodes,
       stats,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
+      nodesUpdatedAt: now,
     },
     addedMoves,
     matchedMoves,

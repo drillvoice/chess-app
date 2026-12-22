@@ -31,6 +31,7 @@ export interface OpeningMoveStats {
   repetitions?: number; // consecutive successful SRS reviews
   dueAt?: string; // ISO; absent => new / never scheduled
   disabled?: boolean; // line-level pause flag, set on the line's LEAF node; absent => active
+  disabledChangedAt?: string; // ISO; when `disabled` was last set, so sync keeps the latest choice
 }
 
 export interface RepertoireReviewSummary {
@@ -48,6 +49,9 @@ export interface OpeningRepertoire {
   side: OpeningTrainerSide;
   createdAt: string;
   updatedAt: string;
+  // ISO; when the move tree itself last changed (import, line delete). Drilling
+  // leaves it alone. Absent => tree never edited since it was imported.
+  nodesUpdatedAt?: string;
   rootNodeId: string;
   nodes: Record<string, OpeningMoveNode>;
   stats: Record<string, OpeningMoveStats>;

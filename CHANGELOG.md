@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.18.2] - 22 December 2026
+
+- **Sync no longer loses what you've just saved**: if an update from the cloud arrived at the same moment you saved, edited or deleted a session, the update could remove the new session or undo the change. Both are now kept
+- **Opening progress adds up across devices**: progress is now combined move by move, keeping each move's most recent review. Previously, drilling in a tab that had been open for a while could put back older progress for moves you'd since practised on another device. An open Openings page also picks up other devices' progress as it arrives
+- Pausing or deleting a line on one device is no longer undone by drilling on another. Update the app on all your devices to get the full benefit
+- **Screens update after a sync**: Activity, your statistics and your daily goals now refresh when sessions or goals arrive from another device, without reloading
+- A daily goal you change while offline is no longer replaced by the older one from the cloud
+- **Less data used while drilling openings**: your repertoire is uploaded every few seconds and when you leave the app, instead of after every move
+
 ## [2.18.1] - 21 December 2026
 
 - **Security updates**: Firebase moves to 13.5.1 to pick up a Firestore security fix, and Drizzle, Zod, the Express server stack and the build tools (Vite 8, Vitest 4) are all upgraded to releases without known vulnerabilities. Nothing changes in how the app looks or works, and your saved data is read exactly as before

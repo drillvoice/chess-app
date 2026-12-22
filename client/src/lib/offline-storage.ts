@@ -20,7 +20,7 @@ export const offlineStorage = {
   getSessions: sessions.getSessions,
   getSessionsForSync: sessions.getSessionsForSync,
   setSessions: sessions.setSessions,
-  mergeSessions: sessions.mergeSessions,
+  reconcileSessions: sessions.reconcileSessions,
   addSession: sessions.addSession,
   addSessionIfAbsent: sessions.addSessionIfAbsent,
   updateSession: sessions.updateSession,
@@ -40,6 +40,7 @@ export const offlineStorage = {
   // daily goals
   getDailyGoalSettings: dailyGoals.getDailyGoalSettings,
   setDailyGoalSettings: dailyGoals.setDailyGoalSettings,
+  applyCloudDailyGoals: dailyGoals.applyCloudDailyGoals,
   clearDailyGoalSettings: dailyGoals.clearDailyGoalSettings,
   // metadata
   getLastSyncedTimestamp: meta.getLastSyncedTimestamp,
@@ -70,9 +71,10 @@ export const offlineStorage = {
   resetOtbGame: otbGames.resetOtbGame,
   // opening trainer
   getOpeningRepertoires: openingRepertoires.getOpeningRepertoires,
+  getOpeningRepertoire: openingRepertoires.getOpeningRepertoire,
   saveOpeningRepertoire: openingRepertoires.saveOpeningRepertoire,
   deleteOpeningRepertoire: openingRepertoires.deleteOpeningRepertoire,
-  setOpeningRepertoires: openingRepertoires.setOpeningRepertoires,
+  reconcileOpeningRepertoires: openingRepertoires.reconcileOpeningRepertoires,
   // campaign
   getCampaignAttempts: campaignAttempts.getCampaignAttempts,
   addCampaignAttempt: campaignAttempts.addCampaignAttempt,

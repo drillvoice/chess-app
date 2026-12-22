@@ -150,15 +150,6 @@ function asRecord(value: unknown): LooseRecord {
   return value && typeof value === 'object' ? (value as LooseRecord) : {};
 }
 
-export function isCloudNewer(localValue: unknown, cloudValue: unknown): boolean {
-  const localTs = toDate(asRecord(localValue).lastModified)?.getTime();
-  const cloudTs = toDate(asRecord(cloudValue).lastModified)?.getTime();
-  if (!localTs && cloudTs) return true;
-  if (localTs && !cloudTs) return false;
-  if (!localTs && !cloudTs) return true;
-  return (cloudTs ?? 0) >= (localTs ?? 0);
-}
-
 function settingsTimestamp(value: unknown): number {
   const record = asRecord(value);
   const settingsTs = toDate(record.lastModified)?.getTime() ?? Number.NEGATIVE_INFINITY;

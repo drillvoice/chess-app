@@ -1,14 +1,19 @@
+import { mergeRepertoireCopies, sameRepertoire } from '../../opening-trainer/merge-copies';
 import type {
   OpeningMoveNode,
   OpeningMoveStats,
   OpeningRepertoire,
 } from '../../opening-trainer/types';
 
-// Opening repertoires sync as whole documents with last-write-wins semantics
-// (newest `updatedAt` wins) and propagating tombstones for deletes, mirroring
-// how training sessions reconcile. The move tree and stats are stored as JSON
+// Opening repertoires sync as whole documents, but two copies of one are merged
+// move by move (see mergeRepertoireCopies) rather than the newest replacing the
+// other, which would discard whatever was drilled on the losing device. Deletes
+// propagate as tombstones, mirroring how training sessions reconcile. The move tree and stats are stored as JSON
 // strings in the cloud document so arbitrary node-id map keys never collide
 // with Firestore field-name restrictions.
+
+/** Dispatched on `window` when sync has changed the stored repertoires. */
+export const REPERTOIRES_UPDATED_EVENT = 'cloud-sync:repertoires-updated';
 
 export interface RemoteRepertoire extends OpeningRepertoire {
   /** ISO timestamp present only on tombstoned (deleted) cloud documents. */
@@ -21,6 +26,7 @@ export interface SerializedRepertoire {
   side: OpeningRepertoire['side'];
   createdAt: string;
   updatedAt: string;
+  nodesUpdatedAt?: string;
   rootNodeId: string;
   nodes: string;
   stats: string;
@@ -68,6 +74,8 @@ export function serializeRepertoireForCloud(repertoire: OpeningRepertoire): Seri
     side: repertoire.side,
     createdAt: repertoire.createdAt,
     updatedAt: repertoire.updatedAt,
+    // Left out when absent: Firestore rejects undefined.
+    ...(repertoire.nodesUpdatedAt ? { nodesUpdatedAt: repertoire.nodesUpdatedAt } : {}),
     rootNodeId: repertoire.rootNodeId,
     nodes: JSON.stringify(repertoire.nodes),
     stats: JSON.stringify(repertoire.stats),
@@ -78,6 +86,7 @@ export function deserializeRepertoireFromCloud(data: Record<string, unknown>): R
   const nowIso = new Date().toISOString();
   const createdAt = toIsoString(data.createdAt) ?? nowIso;
   const updatedAt = toIsoString(data.updatedAt) ?? createdAt;
+  const nodesUpdatedAt = toIsoString(data.nodesUpdatedAt);
   const deletedAt = toIsoString(data.deletedAt);
 
   return {
@@ -86,6 +95,7 @@ export function deserializeRepertoireFromCloud(data: Record<string, unknown>): R
     side: data.side === 'black' ? 'black' : 'white',
     createdAt,
     updatedAt,
+    ...(nodesUpdatedAt ? { nodesUpdatedAt } : {}),
     rootNodeId: typeof data.rootNodeId === 'string' ? data.rootNodeId : 'root',
     nodes: parseJsonRecord<OpeningMoveNode>(data.nodes),
     stats: parseJsonRecord<OpeningMoveStats>(data.stats),
@@ -105,11 +115,11 @@ export interface RepertoireReconciliation {
 }
 
 /**
- * Merge a realtime cloud snapshot with the local store. Newest `updatedAt`
- * wins; cloud tombstones remove local copies unless the local copy was edited
+ * Merge a realtime cloud snapshot with the local store. A repertoire held on
+ * both sides keeps the latest progress of each move from either; cloud tombstones remove local copies unless the local copy was edited
  * after the delete (in which case it is resurrected and re-uploaded).
  *
- * `repertoiresToUpload` covers the locally-newer copies as well as the ones the
+ * `repertoiresToUpload` covers every copy the cloud's differs from as well as the ones the
  * cloud has never seen — the same reason `reconcileRealtimeSnapshot` does. A
  * repertoire edit reaches Firestore through one fire-and-forget write that is
  * skipped when it runs before Firebase auth resolves, and nothing retries it;
@@ -153,8 +163,13 @@ export function reconcileRepertoireSnapshot(
   }
   for (const remote of remoteActive) {
     const existing = byId.get(remote.id);
-    if (!existing || repertoireRecency(remote) >= repertoireRecency(existing)) {
-      byId.set(remote.id, stripTombstone(remote));
+    const cloudCopy = stripTombstone(remote);
+    if (!existing) {
+      byId.set(remote.id, cloudCopy);
+    } else if (repertoireRecency(cloudCopy) >= repertoireRecency(existing)) {
+      byId.set(remote.id, mergeRepertoireCopies(cloudCopy, existing));
+    } else {
+      byId.set(remote.id, mergeRepertoireCopies(existing, cloudCopy));
     }
   }
 
@@ -162,15 +177,14 @@ export function reconcileRepertoireSnapshot(
     (a, b) => repertoireRecency(b) - repertoireRecency(a),
   );
 
-  const remoteActiveRecencyById = new Map(
-    remoteActive.map((remote) => [remote.id, repertoireRecency(remote)]),
-  );
-  // Strictly newer, so the echo of an upload — which leaves both sides on the
-  // same updatedAt — does not queue another one.
+  const cloudCopyById = new Map(remoteActive.map((remote) => [remote.id, stripTombstone(remote)]));
+  // Compared by content, not `updatedAt`: a merge can hold progress the cloud
+  // lacks even when the cloud's copy is the newer one. The echo of an upload is
+  // identical, so it does not queue another; ties above go to the cloud so that
+  // two devices settle on one version instead of taking turns.
   const repertoiresToUpload = nextLocal.filter((repertoire) => {
-    const remoteRecency = remoteActiveRecencyById.get(repertoire.id);
-    if (remoteRecency == null) return true;
-    return repertoireRecency(repertoire) > remoteRecency;
+    const cloudCopy = cloudCopyById.get(repertoire.id);
+    return !cloudCopy || !sameRepertoire(repertoire, cloudCopy);
   });
 
   return { nextLocal, repertoiresToUpload, tombstonedIds };
