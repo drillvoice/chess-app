@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { REPERTOIRES_UPDATED_EVENT } from '@/lib/firebase/sync/repertoire-sync';
 import OpeningsPage from './openings';
 
 const {
@@ -286,5 +287,34 @@ describe('Openings page', () => {
     fireEvent.click(screen.getByRole('button', { name: /Square e4/i }));
 
     await waitFor(() => expect(screen.getByText(/Not this branch/i)).toBeInTheDocument());
+  });
+
+  it("builds on another device's progress that syncs in during a drill", async () => {
+    await importAndStartDrill('1. e4 e5 2. Nf3 Nc6');
+    const [stored] = saveOpeningRepertoireMock.mock.lastCall!;
+    const nf3 = Object.keys(stored.nodes).find((id) => stored.nodes[id].san === 'Nf3')!;
+    const reviewed = { attempts: 9, misses: 0, streak: 9, lastSeenAt: '2026-01-01T00:00:00Z' };
+    getOpeningRepertoiresMock.mockResolvedValue([{ ...stored, stats: { [nf3]: reviewed } }]);
+    await act(async () => {
+      window.dispatchEvent(new Event(REPERTOIRES_UPDATED_EVENT));
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Square e2/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Square e4/i }));
+    await screen.findByText(/Correct — your move to continue/i);
+    fireEvent.click(screen.getByRole('button', { name: /Square g1/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Square f3/i }));
+    await screen.findByText('Line complete!');
+
+    expect(saveOpeningRepertoireMock.mock.lastCall![0].stats[nf3].attempts).toBe(10);
+  });
+
+  it('ends the drill when its repertoire is deleted on another device', async () => {
+    await importAndStartDrill('1. e4 e5 2. Nf3 Nc6');
+    getOpeningRepertoiresMock.mockResolvedValue([]);
+    await act(async () => {
+      window.dispatchEvent(new Event(REPERTOIRES_UPDATED_EVENT));
+    });
+    expect(await screen.findByText(/Import or select a repertoire/i)).toBeInTheDocument();
   });
 });

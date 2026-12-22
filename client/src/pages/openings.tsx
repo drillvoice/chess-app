@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { CheckCircle2, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,7 +15,12 @@ import { RepertoireList } from '@/components/openings/repertoire-list';
 import { ImportPgnPanel } from '@/components/openings/import-pgn-panel';
 import { EditLinesDialog } from '@/components/openings/edit-lines-dialog';
 import { formatRelativeDue } from '@/components/openings/format-relative-due';
-import { describeLine, lineLabel, setLineDisabled } from '@/lib/opening-trainer/engine';
+import {
+  describeLine,
+  drillFitsRepertoire,
+  lineLabel,
+  setLineDisabled,
+} from '@/lib/opening-trainer/engine';
 import type { OpeningRepertoire } from '@/lib/opening-trainer/types';
 import type { Square } from '@/lib/otb/types';
 import type { BoardMessageTone } from '@/hooks/use-opening-trainer';
@@ -72,6 +77,27 @@ export default function OpeningsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [board.clearSelection, board.setIsBoardFlipped, trainer.startTraining, timer.markActive],
   );
+
+  // ── Keep the drill in step with the stored repertoire ─────────────────────
+  // The drill works on its own copy. When the list changes, possibly because
+  // sync brought in another device's work, that copy has to follow, or its next
+  // move would be graded against outdated progress.
+  useEffect(() => {
+    const drill = trainer.trainingState;
+    if (!drill) return;
+    const stored = repertoires.find((r) => r.id === drill.repertoire.id);
+    if (!stored) {
+      trainer.clearTraining();
+      board.clearSelection();
+    } else if (drillFitsRepertoire(drill, stored)) {
+      trainer.adoptRepertoire(stored);
+    } else {
+      // The line being drilled was deleted on another device.
+      handleStartTraining(stored);
+    }
+    // Only when the stored repertoires change, not on every move of the drill.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repertoires]);
 
   // ── PGN import ───────────────────────────────────────────────────────────
   const importHook = useOpeningImport({

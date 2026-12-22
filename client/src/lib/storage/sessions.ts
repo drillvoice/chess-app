@@ -108,8 +108,8 @@ export async function getSessions(): Promise<TrainingSession[]> {
  * reconciler upload the tombstone like any other locally-newer record.
  *
  * The marker is not permanent. Once the cloud carries the same tombstone, the
- * snapshot reconciler stops returning the row and `setSessions` deletes it for
- * real, so the store does not accumulate them.
+ * snapshot reconciler stops returning the row and `reconcileSessions` deletes it
+ * for real, so the store does not accumulate them.
  */
 export async function getSessionsForSync(): Promise<TrainingSession[]> {
   return readAllSessions();
@@ -134,63 +134,83 @@ function recordSignature(record: Record<string, unknown>): string {
 }
 
 /**
- * Replace the stored sessions with `sessionsList`, writing only what actually
- * differs.
+ * Bring the stored sessions in line with what `reconcile` makes of them. This is
+ * how cloud sync applies a snapshot: it is handed everything stored (tombstones
+ * included, see getSessionsForSync) and returns the full set to keep.
  *
- * This used to clear the store and re-add every session, awaiting each `add`
- * in turn — one IndexedDB round trip per session, inside a single readwrite
- * transaction that also locks `cache_meta`. Realtime sync calls this on every
- * cloud snapshot, including the echo of the app's own write and snapshots that
- * change nothing, so an unrelated foreground write that needs `cache_meta`
- * (saving settings, e.g. adding a tag) had to queue behind a full rewrite of
- * the user's entire history. Diffing first makes the common snapshot a no-op
- * and the usual one a single put.
+ * A session saved while this runs must survive it. Working out the new set for a
+ * long history takes a while, so it happens before the write transaction opens,
+ * to keep foreground saves (which share `cache_meta`) from queueing behind it.
+ * The write transaction then re-reads each row it is about to touch and leaves
+ * alone any that has changed since; those are reconciled again from their new
+ * contents. Rows added meanwhile are not in the set, and so are never deleted.
+ *
+ * Only rows that differ are written: snapshots include the echo of this app's
+ * own writes, and most change nothing.
  */
-export async function setSessions(sessionsList: TrainingSession[]): Promise<void> {
-  const next = sessionsList.map(serializeSession);
+export async function reconcileSessions<R extends { nextLocal: TrainingSession[] }>(
+  reconcile: (stored: TrainingSession[]) => R,
+): Promise<R & { changed: boolean }> {
+  let changed = false;
+  for (;;) {
+    const stored = await withStores([SESSIONS] as const, 'readonly', async ({ sessions }) => {
+      return (await sessions.getAll()) as Record<string, unknown>[];
+    });
+    const signatures = new Map(
+      stored.map((record) => [record.id as number, recordSignature(record)]),
+    );
+    const result = reconcile(stored.map(hydrateSession));
 
-  // Diff outside the write transaction so the readwrite lock is held only for
-  // the writes themselves, never for the read and comparison.
-  const existing = await withStores([SESSIONS] as const, 'readonly', async ({ sessions }) => {
-    return (await sessions.getAll()) as Record<string, unknown>[];
-  });
-
-  const existingSignatures = new Map(
-    existing.map((record) => [record.id as number, recordSignature(record)]),
-  );
-
-  const nextIds = new Set<number>();
-  const changed: Record<string, unknown>[] = [];
-  for (const record of next) {
-    const id = record.id as number;
-    nextIds.add(id);
-    if (existingSignatures.get(id) !== recordSignature(record)) {
-      changed.push(record);
+    // null = delete the row.
+    const writes = new Map<number, Record<string, unknown> | null>();
+    const dropped = new Set(signatures.keys());
+    for (const session of result.nextLocal) {
+      const record = serializeSession(session);
+      dropped.delete(session.id);
+      if (signatures.get(session.id) !== recordSignature(record)) writes.set(session.id, record);
     }
+    dropped.forEach((id) => writes.set(id, null));
+    if (writes.size === 0) return { ...result, changed };
+
+    const conflicts = await withStores(
+      [SESSIONS, META] as const,
+      'readwrite',
+      async ({ sessions, cache_meta }) => {
+        const ids = Array.from(writes.keys());
+        // Requests are issued together, not awaited in turn, so a large merge is
+        // one round trip per step rather than one per session.
+        const current = await Promise.all(ids.map((id) => sessions.get(id)));
+        const safe = ids.filter((id, index) => {
+          const row = current[index] as Record<string, unknown> | undefined;
+          return (row && recordSignature(row)) === signatures.get(id);
+        });
+        await Promise.all(
+          safe.map((id) => {
+            const record = writes.get(id);
+            return record ? sessions.put(record as never) : sessions.delete(id);
+          }),
+        );
+        if (safe.length > 0) {
+          await cache_meta.put({ key: 'sessions_last_updated', value: Date.now() });
+        }
+        return ids.length - safe.length;
+      },
+    );
+    if (conflicts < writes.size) changed = true;
+    if (conflicts === 0) return { ...result, changed };
+    logger.info(
+      `${conflicts} session(s) changed while a sync was being applied; reconciling again`,
+    );
   }
-  const removedIds = Array.from(existingSignatures.keys()).filter((id) => !nextIds.has(id));
-
-  if (changed.length === 0 && removedIds.length === 0) return;
-
-  await withStores([SESSIONS, META] as const, 'readwrite', async ({ sessions, cache_meta }) => {
-    // Issue every request up front rather than awaiting each in turn: IndexedDB
-    // pipelines them within the transaction, so this is one round trip instead
-    // of one per session.
-    await Promise.all([
-      ...removedIds.map((id) => sessions.delete(id)),
-      ...changed.map((record) => sessions.put(record as never)),
-      cache_meta.put({ key: 'sessions_last_updated', value: Date.now() }),
-    ]);
-  });
 }
 
-export async function mergeSessions(sessionsList: TrainingSession[]): Promise<void> {
-  await withStores([SESSIONS, META] as const, 'readwrite', async ({ sessions, cache_meta }) => {
-    await Promise.all([
-      ...sessionsList.map((session) => sessions.put(serializeSession(session) as never)),
-      cache_meta.put({ key: 'sessions_last_updated', value: Date.now() }),
-    ]);
-  });
+/**
+ * Replace everything stored with `sessionsList`. Anything not in the list is
+ * deleted, so never use this to write back a list read earlier; that is what
+ * `reconcileSessions` is for.
+ */
+export async function setSessions(sessionsList: TrainingSession[]): Promise<void> {
+  await reconcileSessions(() => ({ nextLocal: sessionsList }));
 }
 
 export async function addSession(session: TrainingSession): Promise<void> {

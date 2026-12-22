@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid';
 import { withStores } from './transaction';
 import { moveStatsNeedRepair, sanitizeMoveStats } from '../opening-trainer/scheduler';
+import { mergeRepertoireCopies, sameRepertoire } from '../opening-trainer/merge-copies';
 import type { OpeningMoveStats, OpeningRepertoire } from '../opening-trainer/types';
 
 const OPENING_REPERTOIRES = 'opening_repertoires';
@@ -37,6 +38,7 @@ function normalizeRepertoire(input: Partial<OpeningRepertoire>): OpeningRepertoi
     side: input.side === 'black' ? 'black' : 'white',
     createdAt: input.createdAt || now,
     updatedAt: input.updatedAt || now,
+    ...(input.nodesUpdatedAt ? { nodesUpdatedAt: input.nodesUpdatedAt } : {}),
     rootNodeId: input.rootNodeId || 'root',
     nodes: input.nodes || {},
     stats: normalizeStats(input.stats),
@@ -65,6 +67,21 @@ export async function getOpeningRepertoires(): Promise<OpeningRepertoire[]> {
   });
 }
 
+export async function getOpeningRepertoire(id: string): Promise<OpeningRepertoire | null> {
+  return withStores([OPENING_REPERTOIRES] as const, 'readonly', async ({ opening_repertoires }) => {
+    const stored = await opening_repertoires.get(id);
+    return stored ? normalizeRepertoire(stored) : null;
+  });
+}
+
+/**
+ * Save a repertoire, keeping any newer progress already in the store.
+ *
+ * The caller passes the whole repertoire as its tab knows it, which may predate
+ * what cloud sync (or a second tab) has stored since. Writing it as is would put
+ * those moves back to their old progress under a fresh `updatedAt`, and sync
+ * would then spread that to every device. Returns what was actually stored.
+ */
 export async function saveOpeningRepertoire(
   repertoire: OpeningRepertoire,
 ): Promise<OpeningRepertoire> {
@@ -72,12 +89,16 @@ export async function saveOpeningRepertoire(
     [OPENING_REPERTOIRES] as const,
     'readwrite',
     async ({ opening_repertoires }) => {
-      const normalized = normalizeRepertoire({
+      const incoming = normalizeRepertoire({
         ...repertoire,
         updatedAt: new Date().toISOString(),
       });
-      await opening_repertoires.put(normalized);
-      return normalized;
+      const stored = await opening_repertoires.get(incoming.id);
+      const saved = stored
+        ? mergeRepertoireCopies(incoming, normalizeRepertoire(stored))
+        : incoming;
+      await opening_repertoires.put(saved);
+      return saved;
     },
   );
 }
@@ -89,14 +110,35 @@ export async function deleteOpeningRepertoire(id: string): Promise<void> {
 }
 
 /**
- * Replace the entire local repertoire store with the given set. Used by cloud
- * sync to apply a reconciled snapshot atomically.
+ * Apply a cloud snapshot: `reconcile` turns the stored repertoires into the set
+ * that should be stored. The read and the writes share one transaction, so a
+ * move drilled meanwhile is either seen by `reconcile` or saved after it, never
+ * overwritten. `reconcile` must be synchronous: IndexedDB commits a transaction
+ * that is left waiting on anything else.
  */
-export async function setOpeningRepertoires(repertoires: OpeningRepertoire[]): Promise<void> {
-  await withStores([OPENING_REPERTOIRES] as const, 'readwrite', async ({ opening_repertoires }) => {
-    await opening_repertoires.clear();
-    for (const repertoire of repertoires) {
-      await opening_repertoires.put(normalizeRepertoire(repertoire));
-    }
-  });
+export async function reconcileOpeningRepertoires<R extends { nextLocal: OpeningRepertoire[] }>(
+  reconcile: (stored: OpeningRepertoire[]) => R,
+): Promise<R & { changed: boolean }> {
+  return withStores(
+    [OPENING_REPERTOIRES] as const,
+    'readwrite',
+    async ({ opening_repertoires }) => {
+      const stored = (await opening_repertoires.getAll()).map((raw) => normalizeRepertoire(raw));
+      const result = reconcile(stored);
+
+      const storedById = new Map(stored.map((repertoire) => [repertoire.id, repertoire]));
+      const writes: Promise<unknown>[] = [];
+      for (const next of result.nextLocal) {
+        const current = storedById.get(next.id);
+        storedById.delete(next.id);
+        const normalized = normalizeRepertoire(next);
+        if (!current || !sameRepertoire(current, normalized)) {
+          writes.push(opening_repertoires.put(normalized));
+        }
+      }
+      storedById.forEach((_, id) => writes.push(opening_repertoires.delete(id)));
+      await Promise.all(writes);
+      return { ...result, changed: writes.length > 0 };
+    },
+  );
 }

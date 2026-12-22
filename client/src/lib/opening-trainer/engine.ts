@@ -384,6 +384,16 @@ function updateMoveStats(
   };
 }
 
+/** Whether a drill in progress can carry on in `repertoire` from where it stands. */
+export function drillFitsRepertoire(
+  state: OpeningTrainingState,
+  repertoire: OpeningRepertoire,
+): boolean {
+  return [state.currentNodeId, state.expectedMoveId, ...state.currentLineMoveIds].every(
+    (id) => id === null || Boolean(repertoire.nodes[id]),
+  );
+}
+
 export function applyTrainerMove(
   state: OpeningTrainingState,
   from: Square,
@@ -614,12 +624,13 @@ export function setLineDisabled(
   disabled: boolean,
 ): OpeningRepertoire {
   const current = statFor(repertoire, leafId);
+  const now = new Date().toISOString();
   return {
     ...repertoire,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
     stats: {
       ...repertoire.stats,
-      [leafId]: { ...current, disabled },
+      [leafId]: { ...current, disabled, disabledChangedAt: now },
     },
   };
 }
@@ -654,7 +665,8 @@ export function deleteLine(repertoire: OpeningRepertoire, leafId: string): Openi
     nodeId = parentId;
   }
 
-  return { ...repertoire, updatedAt: new Date().toISOString(), nodes, stats };
+  const now = new Date().toISOString();
+  return { ...repertoire, updatedAt: now, nodesUpdatedAt: now, nodes, stats };
 }
 
 /**

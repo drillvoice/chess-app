@@ -1,7 +1,7 @@
 import { offlineStorage } from '../offline-storage';
 import type { OpeningRepertoire } from '../opening-trainer/types';
 import { getCurrentUserId } from './core';
-import { markRepertoireDeletedInCloud, upsertRepertoireToCloud } from './sync-engine';
+import { markRepertoireDeletedInCloud, repertoireUploads } from './sync-engine';
 
 // Local-first access to opening repertoires with non-blocking cloud
 // write-through for signed-in users, mirroring the session data layer. Reads
@@ -22,11 +22,7 @@ export async function saveOpeningRepertoire(
   const saved = await offlineStorage.saveOpeningRepertoire(repertoire);
 
   if (canSyncToCloud()) {
-    queueMicrotask(() => {
-      upsertRepertoireToCloud(saved).catch((error) => {
-        console.warn('Background cloud sync failed for saved repertoire:', error);
-      });
-    });
+    repertoireUploads.schedule(saved.id);
   }
 
   return saved;
@@ -34,6 +30,7 @@ export async function saveOpeningRepertoire(
 
 export async function deleteOpeningRepertoire(id: string): Promise<void> {
   await offlineStorage.deleteOpeningRepertoire(id);
+  repertoireUploads.cancel(id);
 
   if (canSyncToCloud()) {
     queueMicrotask(() => {

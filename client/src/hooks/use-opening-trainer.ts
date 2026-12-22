@@ -8,6 +8,7 @@ import {
   startOpeningTraining,
   summarizeRepertoire,
 } from '@/lib/opening-trainer/engine';
+import { mergeRepertoireCopies } from '@/lib/opening-trainer/merge-copies';
 import type { OpeningRepertoire, OpeningTrainingState } from '@/lib/opening-trainer/types';
 import type { PieceView } from '@/lib/otb/chess';
 import type { PromotionPiece, Square } from '@/lib/otb/types';
@@ -58,6 +59,8 @@ export interface UseOpeningTrainerResult {
   ) => void;
   /** Resync to a clean state object at the same position, without touching SRS stats. */
   resync: () => void;
+  /** Carry the current drill on with a newer stored copy of its repertoire. */
+  adoptRepertoire: (stored: OpeningRepertoire) => void;
   /** Set feedback to 'revealed' to show the expected move. */
   reveal: () => void;
   /** Clear all training state (e.g. after deleting the active repertoire). */
@@ -222,6 +225,15 @@ export function useOpeningTrainer({
     setTrainingState((state) => (state ? resyncTrainingState(state) : state));
   }, [cancelPreview]);
 
+  const adoptRepertoire = useCallback((stored: OpeningRepertoire) => {
+    setTrainingState((state) =>
+      state?.repertoire.id === stored.id
+        ? // Merged, because moves drilled since `stored` was read are only here.
+          { ...state, repertoire: mergeRepertoireCopies(stored, state.repertoire) }
+        : state,
+    );
+  }, []);
+
   const reveal = useCallback(() => {
     setTrainingState((state) => (state ? { ...state, feedback: 'revealed' } : state));
   }, []);
@@ -270,6 +282,7 @@ export function useOpeningTrainer({
     startTraining,
     applyMove,
     resync,
+    adoptRepertoire,
     reveal,
     clearTraining,
   };

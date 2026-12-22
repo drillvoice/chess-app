@@ -1,5 +1,6 @@
 import type { QuerySnapshot } from 'firebase/firestore';
 import { type DailyGoalSettings, type TrainingSession } from '@shared/schema';
+import { SessionsCache, StatisticsCache, WeeklyGoalCache } from '../cache-utils';
 import { sanitizeDailyGoalSettings } from '../daily-goals-model';
 import { offlineStorage } from '../offline-storage';
 import { sessionEvents } from '../session-events';
@@ -30,7 +31,6 @@ import {
 import {
   areSameTagConfigs,
   areSameTagSet,
-  isCloudNewer,
   mergeSessionCollections,
   mergeSettingsForSync,
   reconcileRealtimeSnapshot,
@@ -40,8 +40,10 @@ import { backfillSessionsToCloud, type BackfillProgress } from './sync/backfill'
 import {
   deserializeRepertoireFromCloud,
   reconcileRepertoireSnapshot,
+  REPERTOIRES_UPDATED_EVENT,
   serializeRepertoireForCloud,
 } from './sync/repertoire-sync';
+import { createUploadQueue } from './sync/upload-queue';
 import { logger } from '../logger';
 import { queryClient } from '../queryClient';
 import type { OpeningRepertoire } from '../opening-trainer/types';
@@ -283,27 +285,32 @@ export async function runInitialMergeMigration(): Promise<MigrationSummary> {
     itemsPerSecond: 0,
   });
 
-  const [localSessions, cloudSessions, localSettings, cloudSettings, localGoals, cloudGoals] =
-    await Promise.all([
-      offlineStorage.getSessionsForSync(),
-      fetchCloudSessions(uid),
-      offlineStorage.getSettings(),
-      fetchCloudSettings(uid),
-      offlineStorage.getDailyGoalSettings(),
-      fetchCloudDailyGoals(uid),
-    ]);
+  const [cloudSessions, localSettings, cloudSettings, cloudGoals] = await Promise.all([
+    fetchCloudSessions(uid),
+    offlineStorage.getSettings(),
+    fetchCloudSettings(uid),
+    fetchCloudDailyGoals(uid),
+  ]);
 
-  const { merged, collisionsResolved } = mergeSessionCollections(localSessions, cloudSessions);
-  const mergedValid = merged
-    .map((session) => normalizeSessionForSync(session))
-    .filter((session): session is TrainingSession => Boolean(session));
+  const {
+    nextLocal: mergedValid,
+    collisionsResolved,
+    localCount,
+    changed: sessionsChanged,
+  } = await offlineStorage.reconcileSessions((localSessions) => {
+    const { merged, collisionsResolved } = mergeSessionCollections(localSessions, cloudSessions);
+    const nextLocal = merged
+      .map((session) => normalizeSessionForSync(session))
+      .filter((session): session is TrainingSession => Boolean(session));
+    return { nextLocal, collisionsResolved, localCount: localSessions.length };
+  });
+  if (sessionsChanged) await refreshSessionScreens();
   publishStatus({
     phase: 'Merging local and cloud sessions',
     processed: 1,
     total: Math.max(1, mergedValid.length + 1),
     ...progressMetrics(1, Math.max(1, mergedValid.length + 1), migrationStart),
   });
-  await offlineStorage.setSessions(mergedValid);
 
   let uploadedCount = 0;
   let failedUploadCount = 0;
@@ -347,14 +354,10 @@ export async function runInitialMergeMigration(): Promise<MigrationSummary> {
     await setDoc(settingsRef, mergedSettings, { merge: true });
   }
 
-  if (isCloudNewer(localGoals, cloudGoals)) {
-    if (cloudGoals) {
-      await offlineStorage.setDailyGoalSettings(cloudGoals);
-    }
-  } else if (localGoals) {
-    const goalsRef = doc(db, 'users', uid, 'settings', 'dailyGoals');
-    await setDoc(goalsRef, serializeDailyGoalsForCloud(localGoals), { merge: true });
-  }
+  const goalsToUpload = cloudGoals
+    ? await adoptCloudDailyGoals(cloudGoals)
+    : await offlineStorage.getDailyGoalSettings();
+  if (goalsToUpload) await syncDailyGoalsToCloud(goalsToUpload);
 
   // Don't silently clear the error state when some uploads failed — surface it
   // so a partial migration is visible rather than reported as a clean sync.
@@ -384,7 +387,7 @@ export async function runInitialMergeMigration(): Promise<MigrationSummary> {
   });
 
   const summary: MigrationSummary = {
-    localCount: localSessions.length,
+    localCount,
     cloudCount: cloudSessions.length,
     mergedCount: mergedValid.length,
     uploadedCount,
@@ -490,7 +493,7 @@ export async function forceUploadAllLocalSessionsToCloud(
 /**
  * Serializes the read-modify-write cycles that apply cloud data to the local
  * session store. onSnapshot can fire again before the previous run
- * (getSessions → reconcile → setSessions) finishes, and a targeted refresh
+ * finishes, and a targeted refresh
  * (`refreshSessionsFromCloud`) can land in between too. Without one queue the
  * runs interleave and the later setSessions clobbers the earlier write.
  */
@@ -540,18 +543,50 @@ export async function refreshSessionsFromCloud(ids: number[]): Promise<number> {
   return enqueueSessionStoreTask(async () => {
     // Compare against the store as it stands now, not as it stood before the
     // network round trip: a snapshot may have applied something newer since.
-    const localSessions = await offlineStorage.getSessionsForSync();
-    const newer = selectNewerCloudCopies(localSessions, remoteSessions);
+    const { newer } = await offlineStorage.reconcileSessions((localSessions) => {
+      const newer = selectNewerCloudCopies(localSessions, remoteSessions);
+      const newerById = new Map(newer.map((session) => [session.id, session]));
+      return { nextLocal: localSessions.map((s) => newerById.get(s.id) ?? s), newer };
+    });
     if (newer.length === 0) return 0;
-    await offlineStorage.mergeSessions(newer);
     logger.warn(
       `Review check found ${newer.length} session(s) newer in the cloud than locally; ` +
         'realtime sync had not delivered them yet',
       newer.map((session) => session.id),
     );
-    void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    await refreshSessionScreens();
     return newer.length;
   });
+}
+
+/**
+ * Sync writes straight to IndexedDB, behind the query cache, which otherwise
+ * treats what it has as fresh for a day. Everything shown from sessions has to
+ * be told to re-read, and the stored aggregates dropped first, or they would be
+ * served again unchanged.
+ */
+async function refreshSessionScreens(): Promise<void> {
+  SessionsCache.remove();
+  StatisticsCache.remove();
+  WeeklyGoalCache.remove();
+  await offlineStorage.clearStatistics();
+  for (const key of [
+    'sessions',
+    'all-sessions',
+    'statistics',
+    'weekly-goal',
+    'weekly-activity',
+    'pending-review',
+  ]) {
+    void queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
+/** Store the cloud's goals; returns this device's own if they are the later edit. */
+async function adoptCloudDailyGoals(cloud: DailyGoalSettings): Promise<DailyGoalSettings | null> {
+  const { changed, toUpload } = await offlineStorage.applyCloudDailyGoals(cloud);
+  if (changed) void queryClient.invalidateQueries({ queryKey: ['daily-goal-settings'] });
+  return toUpload;
 }
 
 export async function startRealtimeSync(): Promise<() => void> {
@@ -594,11 +629,10 @@ export async function startRealtimeSync(): Promise<() => void> {
       // Tombstones included: a delete whose cloud write never happened is only
       // recoverable from the local marker, and dropping it here would let the
       // cloud copy resurrect the session on the very next snapshot.
-      const localSessions = await offlineStorage.getSessionsForSync();
-      const { nextLocal, sessionsToUpload, tombstonedIds } = reconcileRealtimeSnapshot(
-        localSessions,
-        remoteSessions,
-      );
+      const { nextLocal, sessionsToUpload, tombstonedIds, changed } =
+        await offlineStorage.reconcileSessions((localSessions) =>
+          reconcileRealtimeSnapshot(localSessions, remoteSessions),
+        );
       publishStatus({
         state: 'syncing',
         phase: 'Applying latest cloud snapshot',
@@ -611,12 +645,7 @@ export async function startRealtimeSync(): Promise<() => void> {
         lastBatchSize: nextLocal.length,
         reconciledLocalOnlyCount: sessionsToUpload.length,
       });
-      await offlineStorage.setSessions(nextLocal);
-      // The review queue reads IndexedDB through its own query, which nothing
-      // else refreshes when a snapshot lands. Without this, a game archived or
-      // reviewed on another device stays in this device's queue until the
-      // next periodic refetch or a reload.
-      void queryClient.invalidateQueries({ queryKey: ['pending-review'] });
+      if (changed) await refreshSessionScreens();
       await Promise.all([
         offlineStorage.setLastSyncedTimestamp(Date.now()),
         offlineStorage.setSyncLastSuccessAt(Date.now()),
@@ -754,9 +783,12 @@ export async function startRealtimeSync(): Promise<() => void> {
         ...sanitizeDailyGoalSettings(payload),
         lastModified: toDate(payload.lastModified) ?? undefined,
       };
-      await offlineStorage.setDailyGoalSettings({
-        ...normalizedGoals,
-      });
+      const toUpload = await adoptCloudDailyGoals(normalizedGoals);
+      if (toUpload) {
+        syncDailyGoalsToCloud(toUpload).catch((error) => {
+          logger.warn('Failed to upload daily goals the cloud was behind on', error);
+        });
+      }
     },
     async (error) => {
       const message = error instanceof Error ? error.message : 'Daily goals sync failed';
@@ -771,23 +803,14 @@ export async function startRealtimeSync(): Promise<() => void> {
       const remoteRepertoires = snapshot.docs.map((entry) =>
         deserializeRepertoireFromCloud({ ...entry.data(), id: entry.data()?.id ?? entry.id }),
       );
-      const localRepertoires = await offlineStorage.getOpeningRepertoires();
-      const { nextLocal, repertoiresToUpload } = reconcileRepertoireSnapshot(
-        localRepertoires,
-        remoteRepertoires,
+      const { repertoiresToUpload, changed } = await offlineStorage.reconcileOpeningRepertoires(
+        (localRepertoires) => reconcileRepertoireSnapshot(localRepertoires, remoteRepertoires),
       );
-      await offlineStorage.setOpeningRepertoires(nextLocal);
-      if (repertoiresToUpload.length > 0) {
-        queueMicrotask(() => {
-          Promise.all(
-            repertoiresToUpload.map((repertoire) =>
-              upsertRepertoireToCloud(repertoire).catch((error) => {
-                logger.warn(`Failed to backfill repertoire ${repertoire.id} to cloud`, error);
-              }),
-            ),
-          ).catch(() => {});
-        });
-      }
+      // The openings page holds repertoires in memory while it is open.
+      if (changed) window.dispatchEvent(new Event(REPERTOIRES_UPDATED_EVENT));
+      // Through the queue, since the usual reason to be ahead of a snapshot is a
+      // drill in progress, whose next moves should share the upload.
+      for (const { id } of repertoiresToUpload) repertoireUploads.schedule(id);
     },
     async (error) => {
       // Keep repertoire sync failures isolated from the primary session status.
@@ -1012,7 +1035,22 @@ function repertoiresCollection(uid: string) {
   return collection(db, 'users', uid, 'openingRepertoires');
 }
 
-export async function upsertRepertoireToCloud(repertoire: OpeningRepertoire): Promise<void> {
+const REPERTOIRE_UPLOAD_DELAY_MS = 5_000;
+
+/**
+ * Each upload sends the whole repertoire, and a drill saves after every move.
+ */
+export const repertoireUploads = createUploadQueue(async (id) => {
+  const repertoire = await offlineStorage.getOpeningRepertoire(id);
+  if (repertoire) await upsertRepertoireToCloud(repertoire);
+}, REPERTOIRE_UPLOAD_DELAY_MS);
+
+// A hidden page may be suspended or closed without further notice.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') repertoireUploads.flush();
+});
+
+async function upsertRepertoireToCloud(repertoire: OpeningRepertoire): Promise<void> {
   await ensureFirebase();
   const uid = resolveUid();
   if (!uid) return;

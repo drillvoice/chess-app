@@ -132,6 +132,45 @@ describe('reconcileRepertoireSnapshot', () => {
     expect(nextLocal[0].name).toBe('Cloud');
   });
 
+  it('merges progress from both sides, uploads it once, then settles', () => {
+    const base = makeRepertoire();
+    const n2 = { ...base.nodes.n1, id: 'n2' };
+    const nodes = { ...base.nodes, n2 };
+    const seen = (attempts: number, lastSeenAt: string) => ({
+      attempts,
+      misses: 0,
+      streak: 0,
+      lastSeenAt,
+    });
+    const local = makeRepertoire({
+      nodes,
+      updatedAt: '2026-05-02T00:00:00.000Z',
+      stats: { n1: seen(8, '2026-05-02T00:00:00.000Z') },
+    });
+    const remote = makeRepertoire({
+      nodes,
+      updatedAt: '2026-05-03T00:00:00.000Z',
+      stats: {
+        n1: seen(3, '2026-05-01T00:00:00.000Z'),
+        n2: seen(5, '2026-05-03T00:00:00.000Z'),
+      },
+    });
+
+    const first = reconcileRepertoireSnapshot([local], [remote]);
+    expect(first.nextLocal[0].stats.n1.attempts).toBe(8);
+    expect(first.nextLocal[0].stats.n2.attempts).toBe(5);
+    expect(first.repertoiresToUpload).toHaveLength(1);
+
+    const echo = deserializeRepertoireFromCloud({
+      ...serializeRepertoireForCloud(first.repertoiresToUpload[0]),
+    });
+    expect(reconcileRepertoireSnapshot(first.nextLocal, [echo]).repertoiresToUpload).toEqual([]);
+    // The other device, still on its own copy, just takes the merged one.
+    const other = reconcileRepertoireSnapshot([remote], [echo]);
+    expect(other.nextLocal[0].stats).toEqual(first.nextLocal[0].stats);
+    expect(other.repertoiresToUpload).toEqual([]);
+  });
+
   it('removes a local repertoire when the cloud has a newer tombstone', () => {
     const local = makeRepertoire({ updatedAt: '2026-05-01T00:00:00.000Z' });
     const tombstone: RemoteRepertoire = {

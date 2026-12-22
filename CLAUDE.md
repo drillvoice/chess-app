@@ -89,6 +89,24 @@ Sessions are validated through type-specific Zod schemas in `shared/schema.ts` (
 
 Client storage operations are in `client/src/lib/storage/` (IndexedDB). Firebase sync logic is in `client/src/lib/firebase/`. The app works fully offline and syncs when connectivity is available.
 
+### Cloud sync rules
+
+Each of these is a bug that lost data or hid it. `docs/cloud-sync.md` explains how sync
+resolves conflicts.
+
+- **Never read the store, work out a new version, and write it back in separate steps.**
+  A save made in between is lost. Use the helpers that do it safely: `reconcileSessions`,
+  `reconcileOpeningRepertoires`, `applyCloudDailyGoals`, `updateSettings`. Callbacks passed
+  to them must be synchronous and may run more than once.
+- **Received data keeps the timestamp it came with.** Only an edit made on this device gets
+  "now"; stamping a received copy makes it outrank real edits made elsewhere.
+- **After sync writes to IndexedDB, refresh what shows it.** Queries stay fresh for 24 hours,
+  so nothing re-reads by itself. For sessions call `refreshSessionScreens` in
+  `sync-engine.ts`, and add new session-derived query keys to it.
+- **Repertoires merge per move** (`opening-trainer/merge-copies.ts`). Code that changes the
+  move tree must set `nodesUpdatedAt`; code that changes `disabled` must set
+  `disabledChangedAt`. Without them another device's older copy can win.
+
 ### Key Patterns
 
 - Unit tests are colocated: `foo.ts` → `foo.test.ts`

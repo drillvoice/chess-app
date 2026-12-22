@@ -41,7 +41,9 @@ export async function getAllSessions(): Promise<TrainingSession[]> {
             logger.info('Migration needed:', migrationStats);
             const migratedSessions = migrateStudySessions(cachedSessions);
             // Save migrated sessions back to cache
-            await offlineStorage.setSessions(migratedSessions);
+            await offlineStorage.reconcileSessions((stored) => ({
+              nextLocal: migrateStudySessions(stored),
+            }));
             sessionEvents.emit('sessionsReplaced', migratedSessions);
             logger.info(`Migrated ${migrationStats.needsMigration} study sessions`);
             return migratedSessions;
@@ -533,11 +535,11 @@ export async function getDailyGoalSettings(): Promise<DailyGoalSettings | null> 
 export async function setDailyGoalSettings(settings: DailyGoalSettings): Promise<void> {
   try {
     // Update offline storage first - this is the source of truth
-    await offlineStorage.setDailyGoalSettings(settings);
+    const saved = await offlineStorage.setDailyGoalSettings(settings);
 
     if (canSyncToCloud()) {
       queueMicrotask(() => {
-        syncDailyGoalsToCloud(settings).catch((error) => {
+        syncDailyGoalsToCloud(saved).catch((error) => {
           logger.warn('Daily goals cloud sync failed:', error);
         });
       });
