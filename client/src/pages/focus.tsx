@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   Eye,
@@ -68,7 +70,8 @@ import FocusModeTabs from '@/components/focus/focus-mode-tabs';
 import {
   isCapture,
   playOpponentReply,
-  revealSolution,
+  positionAt,
+  showNextMove,
   solutionSan,
   solverColor,
   startPuzzle,
@@ -87,6 +90,8 @@ const BATCH_SIZE = 20;
 const PREFS_KEY = 'focus-practice-prefs';
 // Long enough to see your own move land, short enough not to hold up the next one.
 const REPLY_DELAY_MS = 200;
+// Longer after a shown move: the player hasn't seen it before and needs time to take it in.
+const SHOWN_REPLY_DELAY_MS = 700;
 
 interface Tally {
   attempted: number;
@@ -174,6 +179,8 @@ export default function FocusPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [logging, setLogging] = useState(false);
 
+  // Moves into the puzzle being looked back at, or null for the current position.
+  const [viewPly, setViewPly] = useState<number | null>(null);
   const [selected, setSelected] = useState<Square | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(
     null,
@@ -400,6 +407,7 @@ export default function FocusPage() {
     setPuzzleNumber((n) => n + 1);
     setLevelChangePending(false);
     setFeedback('find');
+    setViewPly(null);
     setSelected(null);
   }, []);
 
@@ -460,6 +468,14 @@ export default function FocusPage() {
     setLevelChangePending(true);
   };
 
+  const scheduleReply = (next: PuzzleState, delay: number) => {
+    replyTimer.current = setTimeout(() => {
+      const reply = next.puzzle.solution[next.ply];
+      setState(playOpponentReply(next));
+      if (reply) playMoveSound(isCapture(next.fen, reply) ? 'capture' : 'move');
+    }, delay);
+  };
+
   const tryMove = (from: Square, to: Square, promotion?: PromotionPiece) => {
     if (!state || state.status !== 'playing') return;
     const uci = `${from}${to}${promotion ?? ''}`;
@@ -479,12 +495,7 @@ export default function FocusPage() {
       return;
     }
     setFeedback('correct');
-    replyTimer.current = setTimeout(() => {
-      const reply = next.puzzle.solution[next.ply];
-      const replied = playOpponentReply(next);
-      setState(replied);
-      if (reply) playMoveSound(isCapture(next.fen, reply) ? 'capture' : 'move');
-    }, REPLY_DELAY_MS);
+    scheduleReply(next, REPLY_DELAY_MS);
   };
 
   const [soundOn, setSoundOn] = useState(isMoveSoundEnabled);
@@ -499,7 +510,39 @@ export default function FocusPage() {
     return chess.moves({ square: selected, verbose: true }).map((m) => m.to as Square);
   }, [chess, selected, myTurn]);
 
+  const currentPly = state?.ply ?? 0;
+  const shownPly = Math.min(viewPly ?? currentPly, currentPly);
+  const lookingBack = shownPly < currentPly;
+
+  const step = useCallback(
+    (delta: number) => {
+      const target = Math.max(0, Math.min(currentPly, shownPly + delta));
+      setSelected(null);
+      setViewPly(target === currentPly ? null : target);
+    },
+    [currentPly, shownPly],
+  );
+
+  useEffect(() => {
+    if (currentPly === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'ArrowLeft') step(-1);
+      else if (event.key === 'ArrowRight') step(1);
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentPly, step]);
+
   const onSquareTap = (square: Square) => {
+    if (lookingBack) {
+      setViewPly(null);
+      return;
+    }
     if (!chess || !myTurn) return;
     const piece = chess.get(square);
     if (selected && legalTargets.includes(square)) {
@@ -517,16 +560,20 @@ export default function FocusPage() {
   };
 
   const reveal = () => {
-    if (!state || state.status !== 'playing') return;
-    clearTimeout(replyTimer.current ?? undefined);
-    const revealed = revealSolution(state);
-    setState(revealed);
+    // Not while a reply is on its way, so a double tap shows one move rather than two.
+    if (!state || !myTurn) return;
+    const shown = showNextMove(state);
+    setState(shown);
     setFeedback('revealed');
+    setViewPly(null);
     setSelected(null);
-    finishPuzzle(revealed);
+    if (shown.lastMove) playMoveSound(isCapture(state.fen, shown.lastMove) ? 'capture' : 'move');
+    if (shown.status === 'playing') scheduleReply(shown, SHOWN_REPLY_DELAY_MS);
+    else finishPuzzle(shown);
   };
 
   const stopSession = () => {
+    clearTimeout(replyTimer.current ?? undefined);
     clearFocusSession();
     activeMs.current = 0;
     visibleSince.current = null;
@@ -581,8 +628,9 @@ export default function FocusPage() {
     }
   };
 
-  const lastMoveSquares = state?.lastMove
-    ? ([state.lastMove.slice(0, 2), state.lastMove.slice(2, 4)] as Square[])
+  const shownPosition = state ? positionAt(state, shownPly) : null;
+  const lastMoveSquares = shownPosition?.lastMove
+    ? ([shownPosition.lastMove.slice(0, 2), shownPosition.lastMove.slice(2, 4)] as Square[])
     : [];
   const sideName = myColor === 'w' ? 'White' : 'Black';
   const feedbackText: Record<Feedback, string> = {
@@ -590,7 +638,10 @@ export default function FocusPage() {
     correct: 'Correct! Keep going.',
     wrong: 'Not quite — try again.',
     solved: state?.mistake ? 'Solved (after a miss).' : 'Solved first try!',
-    revealed: 'Solution shown.',
+    revealed:
+      state?.status === 'playing'
+        ? 'Here’s the next move. Carry on from here, or show another.'
+        : 'Solution shown.',
   };
   const feedbackColor: Record<Feedback, string> = {
     find: 'text-gray-700',
@@ -689,17 +740,44 @@ export default function FocusPage() {
         </Card>
       )}
 
-      {state && (
+      {state && shownPosition && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <OtbBoard
-            pieceMap={pieceMapFromFen(state.fen)}
-            selectedSquare={selected}
-            legalTargets={legalTargets}
-            isFlipped={myColor === 'b'}
-            isTableMode={false}
-            onSquareTap={onSquareTap}
-            highlightSquares={lastMoveSquares}
-          />
+          <div className="space-y-2">
+            <OtbBoard
+              pieceMap={pieceMapFromFen(shownPosition.fen)}
+              selectedSquare={selected}
+              legalTargets={legalTargets}
+              isFlipped={myColor === 'b'}
+              isTableMode={false}
+              onSquareTap={onSquareTap}
+              highlightSquares={lastMoveSquares}
+            />
+            {state.ply > 0 && (
+              <div className="mx-auto flex max-w-lg items-center justify-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => step(-1)}
+                  disabled={shownPly === 0}
+                  aria-label="Previous move"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="min-w-[6rem] text-center text-sm tabular-nums text-gray-600">
+                  {shownPly === 0 ? 'Start' : `Move ${shownPly} of ${state.ply}`}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => step(1)}
+                  disabled={!lookingBack}
+                  aria-label="Next move"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+          </div>
           <Card>
             <CardContent className="space-y-4 p-4">
               <div className="flex items-center gap-2">
@@ -725,9 +803,23 @@ export default function FocusPage() {
               <p className={`text-lg font-semibold ${feedbackColor[feedback]}`} aria-live="polite">
                 {feedbackText[feedback]}
               </p>
-              {state.status !== 'playing' && (
+              {(state.ply > 0 || state.status !== 'playing') && (
                 <p className="text-sm text-gray-700">
-                  Solution: {solutionSan(state.puzzle).join(' ')}
+                  {state.status === 'playing' ? 'Moves so far:' : 'Solution:'}
+                  {solutionSan(state.puzzle)
+                    .slice(0, state.status === 'playing' ? state.ply : undefined)
+                    .map((san, i) => (
+                      <Fragment key={i}>
+                        {' '}
+                        <span
+                          className={
+                            i === shownPly - 1 ? 'rounded bg-blue-100 px-1 font-medium' : undefined
+                          }
+                        >
+                          {san}
+                        </span>
+                      </Fragment>
+                    ))}
                 </p>
               )}
               <div className="space-y-1 rounded-md bg-gray-50 p-3 text-sm text-gray-700">
@@ -765,7 +857,8 @@ export default function FocusPage() {
               <div className="flex flex-wrap gap-2">
                 {state.status === 'playing' ? (
                   <Button variant="outline" onClick={reveal}>
-                    <Eye className="mr-2 h-4 w-4" /> Show solution
+                    <Eye className="mr-2 h-4 w-4" />{' '}
+                    {state.ply > 0 ? 'Show next move' : 'Show solution'}
                   </Button>
                 ) : null}
                 <Button onClick={nextPuzzle} disabled={loading}>

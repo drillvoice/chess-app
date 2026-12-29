@@ -144,6 +144,26 @@ export function revealNextMove(state: PuzzleState): PuzzleState {
   };
 }
 
+/**
+ * Show the player's next move and leave the puzzle in play, so the opponent's
+ * reply can follow and the player can carry on from there. It counts as missed.
+ * Showing the last move of the line ends the puzzle as failed.
+ */
+export function showNextMove(state: PuzzleState): PuzzleState {
+  const shown = revealNextMove(state);
+  return shown.ply < state.puzzle.solution.length ? { ...shown, status: 'playing' } : shown;
+}
+
+/** The board as it was after `ply` moves, for stepping back through the moves played so far. */
+export function positionAt(state: PuzzleState, ply: number): Pick<PuzzleState, 'fen' | 'lastMove'> {
+  // The current position can differ from the stored line (any checkmate is accepted).
+  if (ply >= state.ply) return { fen: state.fen, lastMove: state.lastMove };
+  return {
+    fen: boardAt(state.puzzle, ply).fen(),
+    lastMove: ply > 0 ? state.puzzle.solution[ply - 1] : state.puzzle.lastMove,
+  };
+}
+
 /** SAN of the full solution line, for display after the puzzle ends. */
 export function solutionSan(puzzle: FocusPuzzle): string[] {
   const chess = new Chess(puzzle.fen);
