@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [2.19.0] - 29 December 2026
+
+- **Show solution goes one step at a time**: in Focus practice, Show solution used to jump straight to the final position. It now plays your next move and the opponent's reply, then hands the board back so you can carry on yourself. Tap **Show next move** for the next pair. A puzzle where you've been shown a move still counts as a miss
+- **Step back and forward**: once a move has been played, ‹ and › under the board (or the ← → keys) step through the moves so far, and the move you're looking at is highlighted in the move list. Tap the board to return to the current position. This works on puzzles you've solved too
+
 ## [2.18.2] - 22 December 2026
 
 - **Sync no longer loses what you've just saved**: if an update from the cloud arrived at the same moment you saved, edited or deleted a session, the update could remove the new session or undo the change. Both are now kept
